@@ -20,7 +20,19 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           (calendar months, unlike get_budget which honors a custom month start).
           Each month has income, expenses, net and expenses_by_category, so
           one call answers "how much on <category> in each of the last months"
-        - Versus the prior period: pass compare_previous_period: true
+        - Averages, a normal month, highest or lowest month, budget ideas:
+          group_by: "month" also returns monthly_summary, computed over full
+          months only (part months and months before the first transaction are
+          left out and named). It has mean, median, highest and lowest month
+          for income, expenses and net, and per category (months with no spend
+          count as zero). Quote these figures; do not compute your own. For a
+          budget, ask for the last 12 full months.
+        - Versus the prior period: pass compare_previous_period: true. A range
+          of whole calendar months compares with the same number of calendar
+          months before it. expense_category_changes lists each category's
+          change, largest first.
+        - data_start_date is the first transaction. When a period starts
+          before it, data_note says so: tell the user.
         - Per account: pass account_ids from get_accounts (totals only; the
           category breakdown is family-wide and is omitted with this filter)
 
@@ -73,7 +85,13 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     end
 
     result = account_ids ? scoped_result(period, account_ids) : full_result(period)
-    result[:monthly_series] = buckets.map { |bucket| bucket_totals(bucket, account_ids) } if buckets
+    add_data_coverage(result, period)
+
+    if buckets
+      raw = buckets.map { |bucket| bucket_raw(bucket, account_ids) }
+      result[:monthly_series] = raw.map { |bucket| format_bucket(bucket) }
+      result[:monthly_summary] = monthly_summary(raw)
+    end
 
     result[:previous_period] = previous_period_comparison(period, account_ids) if params["compare_previous_period"]
 
@@ -140,7 +158,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           total: format_money(expense_data.total),
           by_category: to_ai_category_totals(expense_data.category_totals)
         },
-        insights: get_insights(period, income_data, expense_data)
+        insights: get_insights(income_data, expense_data)
       }
       # Families that do not count investing as spending: say where that money went.
       unless family.investment_contributions_as_spending?
@@ -185,40 +203,133 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       end
     end
 
-    def bucket_totals(bucket, account_ids)
+    def bucket_raw(bucket, account_ids)
       totals = income_statement.totals_for(bucket, account_ids: account_ids)
       income = totals.income_money.amount
       expenses = totals.expense_money.amount
 
-      result = {
-        start_date: bucket.start_date,
-        end_date: bucket.end_date,
-        income: format_money(income),
-        expenses: format_money(expenses),
-        net: format_money(income - expenses)
+      {
+        period: bucket,
+        income: income,
+        expenses: expenses,
+        net: income - expenses,
+        # Category rollups are family-wide, so a per-account series stays totals only (as scoped_result).
+        categories: account_ids ? nil : top_level_expense_categories(bucket)
       }
-      # Category rollups are family-wide, so a per-account series stays totals only (as scoped_result).
-      result[:expenses_by_category] = bucket_expense_categories(bucket) unless account_ids
+    end
+
+    def format_bucket(raw)
+      result = {
+        start_date: raw[:period].start_date,
+        end_date: raw[:period].end_date,
+        income: format_money(raw[:income]),
+        expenses: format_money(raw[:expenses]),
+        net: format_money(raw[:net])
+      }
+      unless raw[:categories].nil?
+        result[:expenses_by_category] = raw[:categories]
+          .sort_by { |_, total| -total }
+          .map { |name, total| { name: name, total: format_money(total) } }
+      end
       result
     end
 
     # Top-level categories only: a parent's total already includes its subcategories.
-    def bucket_expense_categories(bucket)
-      income_statement.expense_totals(period: bucket).category_totals
+    def top_level_expense_categories(period)
+      income_statement.expense_totals(period: period).category_totals
         .select { |ct| ct.category.parent_id.nil? && !ct.total.zero? }
-        .sort_by { |ct| -ct.total }
-        .map { |ct| { name: ct.category.name, total: format_money(ct.total) } }
+        .to_h { |ct| [ ct.category.name, ct.total ] }
+    end
+
+    # Statistics over full calendar months only, so the model quotes figures
+    # instead of doing arithmetic (local models get sums and averages wrong).
+    def monthly_summary(raw_buckets)
+      full, left_out = raw_buckets.partition { |bucket| full_month?(bucket[:period]) }
+      months = full.map { |bucket| month_label(bucket[:period]) }
+
+      summary = {
+        full_months: months,
+        left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
+        data_start_date: data_start_date
+      }
+      return summary if full.empty?
+
+      %i[income expenses net].each do |key|
+        summary[key] = series_stats(months, full.map { |bucket| bucket[key] })
+      end
+
+      unless full.first[:categories].nil?
+        names = full.flat_map { |bucket| bucket[:categories].keys }.uniq
+        summary[:by_category] = names.map do |name|
+          values = full.map { |bucket| bucket[:categories].fetch(name, 0) }
+          stats = series_stats(months, values).except(:lowest)
+          { name: name, total: format_money(values.sum), months_with_spend: values.count { |v| !v.zero? } }
+            .merge(stats).merge(mean_value: values.sum / values.size.to_d)
+        end.sort_by { |row| -row[:mean_value] }.map { |row| row.except(:mean_value) }
+      end
+
+      summary
+    end
+
+    def series_stats(months, values)
+      pairs = months.zip(values)
+      highest = pairs.max_by { |_, value| value }
+      lowest = pairs.min_by { |_, value| value }
+      {
+        mean: format_money((values.sum / values.size.to_d).round(2)),
+        median: format_money(median(values)),
+        highest: { month: highest[0], amount: format_money(highest[1]) },
+        lowest: { month: lowest[0], amount: format_money(lowest[1]) }
+      }
+    end
+
+    def median(values)
+      sorted = values.sort
+      mid = sorted.size / 2
+      sorted.size.odd? ? sorted[mid] : ((sorted[mid - 1] + sorted[mid]) / 2.to_d).round(2)
+    end
+
+    def full_month?(period)
+      start = data_start_date
+      period.start_date == period.start_date.beginning_of_month &&
+        period.end_date == period.start_date.end_of_month &&
+        period.end_date < Date.current &&
+        start.present? && period.start_date >= start
+    end
+
+    def left_out_reason(period)
+      start = data_start_date
+      return "no transactions yet" if start.nil? || period.end_date < start
+      return "data starts #{start}" if period.start_date < start
+      "part month"
+    end
+
+    def month_label(period)
+      period.start_date.strftime("%Y-%m")
+    end
+
+    # The first transaction on an account that reports count.
+    def data_start_date
+      return @data_start_date if defined?(@data_start_date)
+
+      @data_start_date = Entry.where(account_id: income_statement.eligible_accounts.select(:id), entryable_type: "Transaction")
+        .minimum(:date)
+    end
+
+    def add_data_coverage(result, period)
+      start = data_start_date
+      result[:data_start_date] = start
+      if start.present? && period.start_date < start
+        result[:data_note] = "No transactions before #{start}: this period has data from #{start} only."
+      end
     end
 
     def previous_period_comparison(period, account_ids)
-      previous = Period.custom(
-        start_date: period.start_date - period.days.days,
-        end_date: period.start_date - 1.day
-      )
+      previous = previous_period_for(period)
       current_totals = income_statement.totals_for(period, account_ids: account_ids)
       previous_totals = income_statement.totals_for(previous, account_ids: account_ids)
 
-      {
+      comparison = {
         start_date: previous.start_date,
         end_date: previous.end_date,
         income: format_money(previous_totals.income_money.amount),
@@ -227,6 +338,35 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         income_change: change_stats(previous_totals.income_money.amount, current_totals.income_money.amount),
         expenses_change: change_stats(previous_totals.expense_money.amount, current_totals.expense_money.amount)
       }
+      comparison[:expense_category_changes] = category_changes(previous, period) unless account_ids
+      add_data_coverage(comparison, previous)
+      comparison
+    end
+
+    # Whole calendar months compare with the same number of months before;
+    # any other range with the equal-length window before it.
+    def previous_period_for(period)
+      start_date, end_date = period.start_date, period.end_date
+      if start_date == start_date.beginning_of_month && end_date == end_date.end_of_month
+        months = (end_date.year * 12 + end_date.month) - (start_date.year * 12 + start_date.month) + 1
+        Period.custom(start_date: start_date << months, end_date: start_date - 1.day)
+      else
+        Period.custom(start_date: start_date - period.days.days, end_date: start_date - 1.day)
+      end
+    end
+
+    def category_changes(previous, current)
+      before = top_level_expense_categories(previous)
+      after = top_level_expense_categories(current)
+
+      (before.keys | after.keys).filter_map do |name|
+        old_total = before.fetch(name, 0)
+        new_total = after.fetch(name, 0)
+        change = new_total - old_total
+        next if change.zero?
+
+        { name: name, previous: format_money(old_total), current: format_money(new_total), change: format_money(change), abs: change.abs }
+      end.sort_by { |row| -row[:abs] }.map { |row| row.except(:abs) }
     end
 
     def change_stats(previous_amount, current_amount)
@@ -279,36 +419,48 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       end
     end
 
-    def get_insights(period, income_data, expense_data)
+    def get_insights(income_data, expense_data)
       net_income = income_data.total - expense_data.total
       savings_rate = calculate_savings_rate(income_data.total, expense_data.total)
-      monthly = monthly_stats(period)
 
       {
         net_income: format_money(net_income),
         savings_rate: number_to_percentage(savings_rate),
-        median_monthly_income: format_money(monthly[:income][:median]),
-        median_monthly_expenses: format_money(monthly[:expense][:median]),
-        avg_monthly_expenses: format_money(monthly[:expense][:avg])
+        typical_month: typical_month
       }
     end
 
-    # The requested period's months, counted the way the family-wide stats
-    # count them: a month is left out when none of its income (or expenses)
-    # converts to the family currency, and a month that totals 0 is kept.
-    def monthly_stats(period)
-      months = income_statement.monthly_income_expense_totals(period: period).values
+    TYPICAL_MONTHS = 12
 
-      %i[income expense].index_with do |classification|
-        totals = months.select { |month| month[:"#{classification}_converted"] }.map { |month| month[classification] }.sort
-        { median: median(totals), avg: totals.empty? ? 0 : totals.sum / totals.size }
+    # A normal month: the last 12 full calendar months before this one, from
+    # the first full month of data. The all-history family stats mixed part
+    # months and different windows for income and spending.
+    def typical_month
+      window_end = Date.current.beginning_of_month - 1.day
+      start = data_start_date
+      return { full_months: 0 } if start.nil?
+
+      first_full = start == start.beginning_of_month ? start : start.next_month.beginning_of_month
+      window_start = [ first_full, (window_end.beginning_of_month << (TYPICAL_MONTHS - 1)) ].max
+      return { full_months: 0, data_start_date: start } if window_start > window_end
+
+      months = []
+      cursor = window_start
+      while cursor <= window_end
+        months << income_statement.totals_for(Period.custom(start_date: cursor, end_date: cursor.end_of_month))
+        cursor = cursor.next_month
       end
-    end
+      incomes = months.map { |t| t.income_money.amount }
+      expenses = months.map { |t| t.expense_money.amount }
 
-    def median(sorted_values)
-      return 0 if sorted_values.empty?
-
-      middle = sorted_values.size / 2
-      sorted_values.size.odd? ? sorted_values[middle] : (sorted_values[middle - 1] + sorted_values[middle]) / 2
+      {
+        window_start: window_start,
+        window_end: window_end,
+        full_months: months.size,
+        mean_income: format_money((incomes.sum / months.size.to_d).round(2)),
+        median_income: format_money(median(incomes)),
+        mean_expenses: format_money((expenses.sum / months.size.to_d).round(2)),
+        median_expenses: format_money(median(expenses))
+      }
     end
 end

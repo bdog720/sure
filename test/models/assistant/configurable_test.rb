@@ -107,4 +107,26 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
     assert_includes config[:instructions],
       "Never mention internal tool or function names in your responses"
   end
+
+  # Small local models get sums and averages wrong; the tools compute them.
+  test "instructions tell the model to quote computed figures instead of doing arithmetic" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "Do not add, subtract, average or rank numbers yourself"
+    assert_includes instructions, "monthly_summary"
+  end
+
+  test "instructions require the window behind every average and the data start" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "State the months behind every average"
+    assert_includes instructions, "data_note"
+  end
+
+  test "instructions do not offer a write as the first next step" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "Offer to create or change data only when the user asks"
+    assert_not_includes instructions, "Do NOT apologize or explain limitations"
+  end
 end

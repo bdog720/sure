@@ -32,54 +32,6 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_not result.key?(:previous_period)
   end
 
-  # #5828: the monthly insights used to be family-wide, whatever the dates.
-  test "insights cover only the requested period" do
-    account = accounts(:depository)
-    create_transaction(account: account, amount: 300, date: Date.new(2021, 1, 10))
-    create_transaction(account: account, amount: 100, date: Date.new(2021, 2, 10))
-    create_transaction(account: account, amount: 150, date: Date.new(2021, 3, 5))
-    create_transaction(account: account, amount: 50, date: Date.new(2021, 3, 20))
-    create_transaction(account: account, amount: -1000, date: Date.new(2021, 3, 25))
-    create_transaction(account: account, amount: 5000, date: Date.new(2021, 6, 10))
-    create_transaction(account: account, amount: -9000, date: Date.new(2021, 6, 25))
-
-    insights = @fn.call("start_date" => "2021-01-01", "end_date" => "2021-03-31")[:insights]
-
-    assert_equal format_money(200), insights[:median_monthly_expenses]
-    assert_equal format_money(200), insights[:avg_monthly_expenses]
-    assert_equal format_money(1000), insights[:median_monthly_income]
-  end
-
-  test "insights count a month whose only expense is zero" do
-    account = accounts(:depository)
-    create_transaction(account: account, amount: 0, date: Date.new(2021, 1, 10))
-    create_transaction(account: account, amount: 100, date: Date.new(2021, 2, 10))
-
-    insights = @fn.call("start_date" => "2021-01-01", "end_date" => "2021-02-28")[:insights]
-
-    assert_equal format_money(50), insights[:median_monthly_expenses]
-    assert_equal format_money(50), insights[:avg_monthly_expenses]
-  end
-
-  test "insights leave out a month with no expense that converts to the family currency" do
-    account = accounts(:depository)
-    create_transaction(account: account, amount: 100, currency: "EUR", date: Date.new(2021, 1, 10))
-    create_transaction(account: account, amount: 100, date: Date.new(2021, 2, 10))
-
-    insights = @fn.call("start_date" => "2021-01-01", "end_date" => "2021-02-28")[:insights]
-
-    assert_equal format_money(100), insights[:median_monthly_expenses]
-    assert_equal format_money(100), insights[:avg_monthly_expenses]
-  end
-
-  test "insights are zero for a period without transactions" do
-    insights = @fn.call("start_date" => "2001-01-01", "end_date" => "2001-12-31")[:insights]
-
-    assert_equal format_money(0), insights[:median_monthly_income]
-    assert_equal format_money(0), insights[:median_monthly_expenses]
-    assert_equal format_money(0), insights[:avg_monthly_expenses]
-  end
-
   test "group_by month returns one bucket per calendar month" do
     result = @fn.call(@params.merge(
       "start_date" => "2025-01-15",
@@ -160,15 +112,15 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
   test "compare_previous_period returns an equal-length prior window with deltas" do
     result = @fn.call(@params.merge(
-      "start_date" => "2025-06-01",
-      "end_date" => "2025-06-30",
+      "start_date" => "2025-06-10",
+      "end_date" => "2025-06-19",
       "compare_previous_period" => true
     ))
 
     previous = result[:previous_period]
 
-    assert_equal Date.parse("2025-05-02"), previous[:start_date]
-    assert_equal Date.parse("2025-05-31"), previous[:end_date]
+    assert_equal Date.parse("2025-05-31"), previous[:start_date]
+    assert_equal Date.parse("2025-06-09"), previous[:end_date]
     assert previous[:income_change].key?(:amount)
     assert previous[:expenses_change].key?(:percent)
   end
@@ -298,6 +250,106 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
     assert_equal "unknown_account_ids", result[:error]
     assert_includes result[:unknown_ids], foreign.id
+  end
+
+  # Synthetic history: data starts mid-March 2019 (a part month), three full
+  # months April-June, and the range ends mid-July (another part month).
+  def create_synthetic_history
+    account = accounts(:depository)
+    [
+      [ "2019-03-12", 99, :food_and_drink ],
+      [ "2019-04-08", 40, :food_and_drink ],
+      [ "2019-05-08", 70, :food_and_drink ],
+      [ "2019-05-20", 55, :one ],
+      [ "2019-06-08", 10, :food_and_drink ],
+      [ "2019-07-03", 77, :food_and_drink ]
+    ].each do |date, amount, category|
+      account.entries.create!(name: "Synthetic #{date}", date: Date.parse(date), amount: amount, currency: "USD",
+                              entryable: Transaction.new(category: categories(category)))
+    end
+  end
+
+  def summary_for_synthetic_history
+    create_synthetic_history
+    @fn.call("start_date" => "2019-03-01", "end_date" => "2019-07-15", "group_by" => "month")[:monthly_summary]
+  end
+
+  test "monthly summary uses full months only and names the months it leaves out" do
+    summary = summary_for_synthetic_history
+
+    assert_equal [ "2019-04", "2019-05", "2019-06" ], summary[:full_months]
+    assert_equal [ "2019-03", "2019-07" ], summary[:left_out_months].map { |m| m[:month] }
+    assert_equal Date.parse("2019-03-12"), summary[:data_start_date]
+  end
+
+  test "monthly summary computes mean, median, highest and lowest month of expenses" do
+    expenses = summary_for_synthetic_history[:expenses]
+
+    assert_equal "$58.33", expenses[:mean]
+    assert_equal "$40.00", expenses[:median]
+    assert_equal({ month: "2019-05", amount: "$125.00" }, expenses[:highest])
+    assert_equal({ month: "2019-06", amount: "$10.00" }, expenses[:lowest])
+  end
+
+  test "monthly summary gives per-category statistics that count months with no spend as zero" do
+    by_category = summary_for_synthetic_history[:by_category].index_by { |c| c[:name] }
+
+    food = by_category["Food & Drink"]
+    assert_equal "$120.00", food[:total]
+    assert_equal "$40.00", food[:mean]
+    assert_equal "$40.00", food[:median]
+    assert_equal({ month: "2019-05", amount: "$70.00" }, food[:highest])
+
+    test_category = by_category["Test"]
+    assert_equal "$18.33", test_category[:mean]
+    assert_equal "$0.00", test_category[:median]
+    assert_equal 1, test_category[:months_with_spend]
+  end
+
+  test "compare_previous_period compares a calendar month with the calendar month before it" do
+    create_synthetic_history
+
+    previous = @fn.call("start_date" => "2019-06-01", "end_date" => "2019-06-30",
+                        "compare_previous_period" => true)[:previous_period]
+
+    assert_equal Date.parse("2019-05-01"), previous[:start_date]
+    assert_equal Date.parse("2019-05-31"), previous[:end_date]
+  end
+
+  test "compare_previous_period lists category changes, largest first" do
+    create_synthetic_history
+
+    changes = @fn.call("start_date" => "2019-06-01", "end_date" => "2019-06-30",
+                       "compare_previous_period" => true)[:previous_period][:expense_category_changes]
+
+    assert_equal [ "Food & Drink", "Test" ], changes.map { |c| c[:name] }
+    assert_equal({ name: "Food & Drink", previous: "$70.00", current: "$10.00", change: "-$60.00" }, changes.first)
+  end
+
+  test "a period that starts before the first transaction says how much of it has data" do
+    create_synthetic_history
+
+    result = @fn.call("start_date" => "2019-01-01", "end_date" => "2019-06-30")
+
+    assert_equal Date.parse("2019-03-12"), result[:data_start_date]
+    assert_includes result[:data_note], "2019-03-12"
+  end
+
+  test "insights give a typical month from recent full months, not all history" do
+    account = accounts(:depository)
+    first_full = Date.current.beginning_of_month - 2.months
+    account.entries.create!(name: "Synthetic old", date: first_full, amount: 300, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic recent", date: first_full + 1.month + 4.days, amount: 100, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    typical = @fn.call(@params)[:insights][:typical_month]
+
+    assert_equal first_full, typical[:window_start]
+    assert_equal Date.current.beginning_of_month - 1.day, typical[:window_end]
+    assert_equal 2, typical[:full_months]
+    assert_equal "$200.00", typical[:mean_expenses]
+    assert_not @fn.call(@params)[:insights].key?(:avg_monthly_expenses)
   end
 
   private

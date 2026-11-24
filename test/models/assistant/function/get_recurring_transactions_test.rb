@@ -76,4 +76,54 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
 
     assert_empty result[:recurring_transactions]
   end
+
+  test "lists the detector's suggested rows apart from the confirmed ones, with their own total" do
+    @family.recurring_transactions.create!(
+      name: "Synthetic water bill", account: @family.accounts.visible.first,
+      amount: 37, currency: "USD", expected_day_of_month: 9,
+      last_occurrence_date: 20.days.ago.to_date, next_expected_date: 10.days.from_now.to_date,
+      status: "suggested", occurrence_count: 3
+    )
+
+    result = @fn.call
+
+    assert result[:recurring_transactions].all? { |rt| rt[:status] == "active" }
+    assert_equal [ "Synthetic water bill" ], result[:suggested_by_sure].map { |rt| rt[:name] }
+    assert_equal "$37.00", result[:suggested_totals_by_currency]["USD"]
+  end
+
+  def create_weekly_payments(name:, amount:, **entry_attrs)
+    account = accounts(:depository)
+    5.times.map do |i|
+      account.entries.create!(name: name, date: Date.current - 3.days - (i * 7).days, amount: amount,
+                              currency: "USD", entryable: Transaction.new(kind: "standard"), **entry_attrs)
+    end
+  end
+
+  test "finds a weekly payment in the last 90 days that the detector does not list" do
+    create_weekly_payments(name: "Synthetic swim school", amount: 30)
+
+    result = @fn.call
+    row = result[:repeat_payments_from_history].find { |r| r[:name] == "Synthetic swim school" }
+
+    assert_not_nil row
+    assert_equal "weekly", row[:cadence]
+    assert_equal 5, row[:occurrences]
+    assert_equal "$30.00", row[:typical_amount]
+    assert_equal "$130.00", row[:monthly_equivalent]
+    assert_equal "$130.00", result[:repeat_payments_monthly_total]
+  end
+
+  test "repeat payments from history leave out rows that reports do not count" do
+    create_weekly_payments(name: "Synthetic excluded weekly", amount: 30, excluded: true)
+
+    result = @fn.call
+
+    assert_not_includes result[:repeat_payments_from_history].map { |r| r[:name] }, "Synthetic excluded weekly"
+  end
+
+  test "description tells the model not to offer a write as the first step" do
+    assert_includes Assistant::Function::GetRecurringTransactions.description, "repeat_payments_from_history"
+    assert_includes Assistant::Function::GetRecurringTransactions.description, "Do not offer to create"
+  end
 end

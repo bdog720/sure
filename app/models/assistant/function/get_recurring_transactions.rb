@@ -18,6 +18,15 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         expected between today and that many days from now (overdue items appear
         when no window is given). totals_by_currency sums active items excluding
         transfers, which move money between the user's own accounts.
+
+        Two more lists come with the default call:
+        - suggested_by_sure: patterns Sure detected but the user has not
+          confirmed. They are real repeat payments; say they are unconfirmed.
+        - repeat_payments_from_history: payees paid 3 or more times in the
+          last 90 days (weekly, fortnightly or monthly) that neither list has,
+          with a monthly_equivalent each and repeat_payments_monthly_total.
+        For "what bills do we pay each month", use all three lists.
+        Do not offer to create recurring items unless the user asks.
       INSTRUCTIONS
     end
   end
@@ -63,13 +72,28 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
     total_count = scope.count
     rows = scope.order(status: :asc, next_expected_date: :asc).limit(MAX_RESULTS).to_a
 
-    {
+    result = {
       as_of_date: Date.current,
       total_results: total_count,
       truncated: total_count > MAX_RESULTS,
       recurring_transactions: rows.map { |rt| serialize(rt) },
       totals_by_currency: totals_by_currency(scope)
     }
+
+    # Default call only: a status or window filter asks for that list alone.
+    if params["status"].blank? && params["upcoming_within_days"].blank?
+      suggested = family.recurring_transactions.accessible_by(user).where(status: "suggested")
+        .includes(:merchant, :account, :destination_account)
+      result[:suggested_by_sure] = suggested.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
+      result[:suggested_totals_by_currency] = sum_by_currency(suggested.where(destination_account_id: nil))
+
+      known = (rows + suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
+      history = repeat_payments_from_history(known_names: known)
+      result[:repeat_payments_from_history] = history.map { |p| p.except(:monthly_value) }
+      result[:repeat_payments_monthly_total] = Money.new(history.sum { |p| p[:monthly_value].round(2) }, family.currency).format
+    end
+
+    result
   end
 
   private
@@ -107,9 +131,72 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
     # filtered scope (not the displayed rows) so a truncated list never
     # reports a partial sum as the total.
     def totals_by_currency(scope)
-      scope.where(status: "active", destination_account_id: nil)
-        .group(:currency)
+      sum_by_currency(scope.where(status: "active", destination_account_id: nil))
+    end
+
+    def sum_by_currency(scope)
+      scope.group(:currency)
         .sum(:amount)
         .each_with_object({}) { |(currency, sum), totals| totals[currency] = Money.new(sum, currency).format }
+    end
+
+    HISTORY_LOOKBACK = 90.days
+    HISTORY_MIN_OCCURRENCES = 3
+    # Median gap in days => cadence and payments per month.
+    CADENCES = [
+      [ 4..10, "weekly", 52.0 / 12 ],
+      [ 11..17, "fortnightly", 26.0 / 12 ],
+      [ 25..35, "monthly", 1.0 ]
+    ].freeze
+
+    # Outflows that reports count, grouped by merchant (or name), seen at least
+    # 3 times in the lookback window at a regular gap. A fallback for payees the
+    # detector does not list (it needs a day-of-month cluster, so it misses
+    # weekly payments).
+    def repeat_payments_from_history(known_names:)
+      known = known_names.map { |n| normalize(n) }.to_set
+      scope = Transaction::Search.new(
+        family,
+        filters: { "start_date" => (Date.current - HISTORY_LOOKBACK).to_s, "end_date" => Date.current.to_s },
+        accessible_account_ids: user.accessible_accounts.visible.pluck(:id)
+      ).transactions_scope
+      scope = Assistant::Function::GetTransactions.counted_in_reports(scope)
+        .where("entries.amount > 0").where(entries: { currency: family.currency })
+
+      rows = scope.includes(:merchant, entry: :account).to_a
+      groups = rows.group_by { |txn| normalize(txn.merchant&.name || txn.entry.name) }
+
+      payments = groups.filter_map do |key, txns|
+        next if txns.size < HISTORY_MIN_OCCURRENCES || known.include?(key)
+
+        dates = txns.map { |t| t.entry.date }.sort
+        gap = median(dates.each_cons(2).map { |a, b| (b - a).to_i })
+        cadence = CADENCES.find { |range, _, _| range.cover?(gap.round) }
+        next unless cadence
+
+        typical = median(txns.map { |t| t.entry.amount })
+        monthly = typical * cadence[2]
+        {
+          name: txns.first.merchant&.name || txns.max_by { |t| t.entry.date }.entry.name,
+          cadence: cadence[1],
+          occurrences: txns.size,
+          typical_amount: Money.new(typical, family.currency).format,
+          monthly_equivalent: Money.new(monthly.round(2), family.currency).format,
+          last_date: dates.last,
+          monthly_value: monthly
+        }
+      end
+
+      payments.sort_by { |p| -p[:monthly_value] }
+    end
+
+    def normalize(name)
+      name.to_s.downcase.gsub(/[^a-z ]/, " ").squish
+    end
+
+    def median(values)
+      sorted = values.sort
+      mid = sorted.size / 2
+      sorted.size.odd? ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0
     end
 end

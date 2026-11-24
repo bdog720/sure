@@ -20,9 +20,15 @@ class Assistant::Function::GetTransactions < Assistant::Function
         - Large time periods (use the get_income_statement function for this)
 
         Filters take exact names: use the values returned by get_accounts,
-        get_categories, get_merchants, and get_tags when unsure. Pass
-        types: ["income", "expense"] to exclude transfers between the user's
-        own accounts. Use a small page_size when you only need a few rows.
+        get_categories, get_merchants, and get_tags when unsure. Use a small
+        page_size when you only need a few rows.
+
+        Spending questions (largest expenses, what we pay each month, which
+        payments repeat): pass counted_in_reports: true. It returns the rows
+        that reports and budgets count: it keeps loan repayments and drops
+        rows excluded from reports and moves between the user's own accounts.
+        Each row has counted_in_reports. For "largest" or "biggest" rows pass
+        sort_by: "amount" (largest first), or you see only the latest rows.
 
         Reading a row:
 
@@ -117,6 +123,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
           type: "string",
           description: "End date for transactions in YYYY-MM-DD format"
         },
+        counted_in_reports: {
+          type: "boolean",
+          description: "true: only rows that reports and budgets count as income or spending (keeps loan repayments, drops excluded rows and own-account moves)"
+        },
         types: {
           type: "array",
           description: "Filter by kind; [\"income\", \"expense\"] excludes transfers between the user's own accounts",
@@ -171,7 +181,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
   end
 
   def call(params = {})
-    search_params = params.except("order", "page", "page_size", "sort_by")
+    search_params = params.except("order", "page", "page_size", "sort_by", "counted_in_reports")
+    counted_only = ActiveModel::Type::Boolean.new.cast(params["counted_in_reports"])
     search_params["status"] = search_params.delete("statuses") if search_params.key?("statuses")
 
     # The categories filter now matches Category::UNCATEGORIZED_FILTER_VALUE, a stable
@@ -197,6 +208,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       accessible_account_ids: accessible_account_ids
     )
     transactions_query = search.transactions_scope
+    transactions_query = self.class.counted_in_reports(transactions_query) if counted_only
     pagy_query = ordered(transactions_query, params)
 
     # By default, we give a small page size to force the AI to use filters effectively and save on tokens
@@ -209,7 +221,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       transfer_as_inflow: { outflow_transaction: { entry: :account } }
     ).offset(pagy.offset).limit(pagy.limit)
 
-    totals = search.totals
+    totals = counted_only ? counted_totals(transactions_query) : search.totals
 
     normalized_transactions = paginated_transactions.map do |txn|
       entry = txn.entry
@@ -228,7 +240,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
         merchant: txn.merchant&.name,
         tags: txn.tags.map(&:name),
         is_transfer: txn.transfer?,
-        kind: txn.kind
+        kind: txn.kind,
+        counted_in_reports: self.class.counted_in_reports?(txn)
       }
 
       # Sparse by design: these are false on the large majority of rows, and a
@@ -258,6 +271,20 @@ class Assistant::Function::GetTransactions < Assistant::Function
       total_income: totals.income_money.format,
       total_expenses: totals.expense_money.format
     }
+  end
+
+  # The rule the income statement and budgets use (IncomeStatement::Totals):
+  # not excluded, not a budget-excluded kind, on an account in reports.
+  # Loan repayments are a transfer kind but still count (cash view).
+  def self.counted_in_reports(query)
+    query.where(entries: { excluded: false })
+      .where.not(transactions: { kind: Transaction::BUDGET_EXCLUDED_KINDS })
+      .where(accounts: { exclude_from_reports: false })
+  end
+
+  def self.counted_in_reports?(txn)
+    !txn.entry.excluded? && Transaction::BUDGET_EXCLUDED_KINDS.exclude?(txn.kind) &&
+      !txn.entry.account.exclude_from_reports?
   end
 
   private
@@ -290,6 +317,28 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
       other = transfer.inflow_transaction_id == txn.id ? transfer.outflow_transaction : transfer.inflow_transaction
       other&.entry&.account
+    end
+
+    CountedTotals = Data.define(:income_money, :expense_money)
+
+    def counted_totals(query)
+      tax_advantaged_ids = family.tax_advantaged_account_ids
+      query = query.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
+
+      row = query.unscope(:order)
+        .joins(ActiveRecord::Base.sanitize_sql_array([
+          "LEFT JOIN exchange_rates er ON (er.date = entries.date AND er.from_currency = entries.currency AND er.to_currency = ?)",
+          family.currency
+        ]))
+        .pick(
+          Arel.sql("COALESCE(SUM(CASE WHEN entries.amount >= 0 THEN ABS(entries.amount * COALESCE(er.rate, 1)) ELSE 0 END), 0)"),
+          Arel.sql("COALESCE(SUM(CASE WHEN entries.amount < 0 THEN ABS(entries.amount * COALESCE(er.rate, 1)) ELSE 0 END), 0)")
+        )
+
+      CountedTotals.new(
+        income_money: Money.new(row[1], family.currency),
+        expense_money: Money.new(row[0], family.currency)
+      )
     end
 
     def ordered(query, params)

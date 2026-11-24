@@ -260,4 +260,59 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_equal "FNAC", row[:clean_name]
     assert_not row.key?(:operation_date), "no point repeating the date the row already carries"
   end
+
+  # Reporting view: the same rows the income statement and budgets count.
+  def create_reporting_rows
+    day = Date.parse("2019-06-10")
+    account = accounts(:depository)
+    {
+      counted: account.entries.create!(name: "Synthetic shop", date: day, amount: 61, currency: "USD",
+                                       entryable: Transaction.new(kind: "standard")),
+      excluded: account.entries.create!(name: "Synthetic excluded fee", date: day, amount: 83, currency: "USD",
+                                        excluded: true, entryable: Transaction.new(kind: "standard")),
+      loan_payment: account.entries.create!(name: "Synthetic loan repayment", date: day, amount: 147, currency: "USD",
+                                            entryable: Transaction.new(kind: "loan_payment")),
+      own_move: account.entries.create!(name: "Synthetic move to savings", date: day, amount: 29, currency: "USD",
+                                        entryable: Transaction.new(kind: "funds_movement"))
+    }
+  end
+
+  test "counted_in_reports keeps loan repayments and drops excluded rows and own-account moves" do
+    rows = create_reporting_rows
+
+    result = @function.call("start_date" => "2019-06-10", "end_date" => "2019-06-10", "counted_in_reports" => true)
+    ids = result[:transactions].map { |t| t[:id] }
+
+    assert_includes ids, rows[:counted].entryable.id
+    assert_includes ids, rows[:loan_payment].entryable.id
+    assert_not_includes ids, rows[:excluded].entryable.id
+    assert_not_includes ids, rows[:own_move].entryable.id
+  end
+
+  test "counted_in_reports totals include loan repayments" do
+    create_reporting_rows
+
+    result = @function.call("start_date" => "2019-06-10", "end_date" => "2019-06-10", "counted_in_reports" => true)
+
+    assert_equal Money.new(208, "USD").format, result[:total_expenses]
+  end
+
+  test "each row says whether reports count it" do
+    rows = create_reporting_rows
+
+    result = @function.call("start_date" => "2019-06-10", "end_date" => "2019-06-10")
+    by_id = result[:transactions].index_by { |t| t[:id] }
+
+    assert_equal true, by_id[rows[:counted].entryable.id][:counted_in_reports]
+    assert_equal true, by_id[rows[:loan_payment].entryable.id][:counted_in_reports]
+    assert_equal false, by_id[rows[:excluded].entryable.id][:counted_in_reports]
+    assert_equal false, by_id[rows[:own_move].entryable.id][:counted_in_reports]
+  end
+
+  test "description steers spending questions to the reporting view and largest-first sorting" do
+    description = Assistant::Function::GetTransactions.description
+
+    assert_includes description, "counted_in_reports: true"
+    assert_includes description, "sort_by: \"amount\""
+  end
 end
