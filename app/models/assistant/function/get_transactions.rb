@@ -35,6 +35,9 @@ class Assistant::Function::GetTransactions < Assistant::Function
         and do not suggest a category for it.
         An uncategorised row with earlier_category: earlier transactions with
         the same name or merchant have that category. Suggest it first.
+        If earlier_category starts with "none", there is no such history.
+        For one month or period, pass start_date and end_date; a result
+        with dates spans more than one month.
 
         Reading a row:
 
@@ -278,7 +281,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       row
     end
 
-    pending_transfer_note(normalized_transactions).merge(
+    dates_note(params, transactions_query, pagy.count).merge(pending_transfer_note(normalized_transactions)).merge(
       transactions: normalized_transactions,
       total_results: pagy.count,
       page: pagy.page,
@@ -343,12 +346,30 @@ class Assistant::Function::GetTransactions < Assistant::Function
     end
   end
 
+  # Next to a row with an earlier category, the model said "based on your
+  # earlier transactions" also for a one-off payee with no history.
+  NO_EARLIER_CATEGORY = "none: no clear earlier category for this payee; do not say that a category is based on history or earlier transactions".freeze
+
   def earlier_category_for(txn, earlier)
     best = earlier[txn.id]
-    return {} unless best
+    return {} if best.nil? && (txn.category_id.present? || txn.transfer? || pending_transfer_for(txn).present?)
+    return { earlier_category: NO_EARLIER_CATEGORY } unless best
 
     name, times, of = best
     { earlier_category: { name: name, times: times, of: of, from: "earlier transactions from the same payee or merchant" } }
+  end
+
+  # With no start_date the model listed rows from earlier months as this
+  # month's, or missed this month's rows among them.
+  def dates_note(params, query, total)
+    return {} if params["start_date"].present? || total.zero?
+
+    first, last = query.reorder(nil).pick(Arel.sql("MIN(entries.date)"), Arel.sql("MAX(entries.date)"))
+    return {} if first.nil? || first.beginning_of_month == last.beginning_of_month
+
+    this_month = Date.current.strftime("%b %Y")
+    in_month = query.reorder(nil).where(entries: { date: Date.current.beginning_of_month.. }).count
+    { dates: "No start_date given: these #{total} rows run from #{first.strftime('%b %Y')} to #{last.strftime('%b %Y')}; "              "#{in_month} of the #{total} rows are in #{this_month}. For one month, call again with start_date and end_date." }
   end
 
   def pending_transfer_note(rows)

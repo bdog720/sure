@@ -374,7 +374,7 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
                    from: "earlier transactions from the same payee or merchant" }, row[:earlier_category])
   end
 
-  test "a categorised row and an uncategorised row with no history get no earlier category" do
+  test "a categorised row gets no earlier category and an uncategorised row with no history gets none" do
     account = accounts(:depository)
     account.entries.create!(name: "Synthetic one-off stall", date: 2.days.ago.to_date, amount: 12,
                             currency: "USD", entryable: Transaction.new(kind: "standard"))
@@ -383,7 +383,8 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
 
     rows = @function.call("search" => "Synthetic")[:transactions]
 
-    assert rows.none? { |r| r.key?(:earlier_category) }
+    assert_not rows.find { |r| r[:category].present? }.key?(:earlier_category)
+    assert_equal Assistant::Function::GetTransactions::NO_EARLIER_CATEGORY, rows.find { |r| r[:category].nil? }[:earlier_category]
     assert_includes Assistant::Function::GetTransactions.description, "earlier_category"
   end
 
@@ -400,7 +401,7 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
 
     row = Assistant::Function::GetTransactions.new(member).call("search" => "private payee")[:transactions].first
 
-    assert_nil row[:earlier_category]
+    assert_equal Assistant::Function::GetTransactions::NO_EARLIER_CATEGORY, row[:earlier_category]
   end
 
   test "earlier category matches bank names that differ only by prefix and reference code" do
@@ -451,6 +452,58 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     rows = @function.call("search" => "new")[:transactions].select { |r| r[:category].nil? }
 
     assert_equal 2, rows.size
+    assert rows.all? { |r| r[:earlier_category] == Assistant::Function::GetTransactions::NO_EARLIER_CATEGORY }
+  end
+
+  test "an uncategorised row with no clear history says it has none, so the model claims no history" do
+    account = accounts(:depository)
+    account.entries.create!(name: "Online Purchase From Synthetic Pho*7781", date: 2.days.ago.to_date, amount: 64,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    row = @function.call("search" => "Pho*7781")[:transactions].first
+
+    assert_equal Assistant::Function::GetTransactions::NO_EARLIER_CATEGORY, row[:earlier_category]
+    assert_includes row[:earlier_category], "do not say"
+  end
+
+  test "a categorised row and a row in a pending transfer get no earlier category value" do
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
+    accounts(:depository).entries.create!(name: "Synthetic known shop", date: 2.days.ago.to_date, amount: 12,
+                                          currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+
+    rows = @function.call("search" => "Synthetic")[:transactions]
+
     assert rows.none? { |r| r.key?(:earlier_category) }
+  end
+
+  test "a call with no start date that spans more than one month says so at the top" do
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic span old", date: Date.current.beginning_of_month - 3.months + 5.days, amount: 30,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+    account.entries.create!(name: "Synthetic span new", date: Date.current.beginning_of_month, amount: 30,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    result = @function.call("search" => "Synthetic span")
+    old_month = (Date.current.beginning_of_month - 3.months).strftime("%b %Y")
+
+    assert_equal :dates, result.keys.first
+    assert_includes result[:dates], "No start_date"
+    assert_includes result[:dates], "from #{old_month} to #{Date.current.strftime('%b %Y')}"
+    assert_includes result[:dates], "1 of the 2 rows are in #{Date.current.strftime('%b %Y')}"
+  end
+
+  test "a call with a start date, or with rows in one month only, has no dates note" do
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic span new", date: Date.current.beginning_of_month, amount: 30,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+    account.entries.create!(name: "Synthetic span old", date: Date.current.beginning_of_month - 3.months, amount: 30,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    assert_not @function.call("search" => "Synthetic span new").key?(:dates)
+    assert_not @function.call("search" => "Synthetic span", "start_date" => (Date.current - 4.months).iso8601).key?(:dates)
   end
 end
