@@ -30,6 +30,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
         Each row has counted_in_reports. For "largest" or "biggest" rows pass
         sort_by: "amount" (largest first), or you see only the latest rows.
         Largest expenses: { counted_in_reports: true, types: ["expense"], sort_by: "amount" }
+        A row with pending_transfer is one side of a transfer Sure matched;
+        the user confirms it. Do not suggest a category for it.
 
         Reading a row:
 
@@ -252,7 +254,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         is_transfer: txn.transfer?,
         kind: txn.kind,
         counted_in_reports: self.class.counted_in_reports?(txn)
-      }
+      }.merge(pending_transfer_for(txn))
 
       # Sparse by design: these are false on the large majority of rows, and a
       # `"pending": false` on every line of a 50-row page is pure token cost.
@@ -281,6 +283,17 @@ class Assistant::Function::GetTransactions < Assistant::Function
       total_income: totals.income_money.format,
       total_expenses: totals.expense_money.format
     }
+  end
+
+  # A matched transfer stays "pending" (kind standard, counted as spending) until the
+  # user confirms it; the model guessed categories for both legs.
+  def pending_transfer_for(txn)
+    transfer = txn.transfer_as_outflow || txn.transfer_as_inflow
+    return {} unless transfer&.status == "pending"
+
+    other = transfer.outflow_transaction_id == txn.id ? transfer.inflow_transaction : transfer.outflow_transaction
+    { pending_transfer: { other_account: other.entry.account.name,
+                          hint: "Sure matched this as a transfer between the user's accounts; the user confirms it on the transaction. Do not suggest a category." } }
   end
 
   # The rule the income statement and budgets use (IncomeStatement::Totals):

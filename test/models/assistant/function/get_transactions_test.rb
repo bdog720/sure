@@ -340,4 +340,20 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_includes description, "sort_by: \"amount\""
     assert_includes description, 'Largest expenses: { counted_in_reports: true, types: ["expense"], sort_by: "amount" }'
   end
+
+  test "a row in a pending transfer says so, so the model does not guess a category" do
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
+
+    rows = @function.call("search" => "Synthetic")[:transactions]
+    row = rows.find { |r| r[:name] == "Synthetic to spending" }
+
+    assert_equal({ other_account: accounts(:credit_card).name,
+                   hint: "Sure matched this as a transfer between the user's accounts; the user confirms it on the transaction. Do not suggest a category." },
+                 row[:pending_transfer])
+    assert_includes Assistant::Function::GetTransactions.description, "pending_transfer"
+  end
 end
