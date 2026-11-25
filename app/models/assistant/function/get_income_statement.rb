@@ -291,6 +291,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
 
       summary = {
         label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
+        for_a_normal_month: "Not for a normal, typical or usual month: quote typical_month (mean_expenses, mean_income, mean_net, label) instead.",
         for_a_budget: "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
         full_months: months,
         left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
@@ -600,6 +601,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         median_income: format_money(median(incomes)),
         mean_expenses: format_money((expenses.sum / count).round(2)),
         median_expenses: format_money(median(expenses)),
+        mean_net: format_money(mean_income - (expenses.sum / count).round(2)),
         suggested_budget: budget.map { |row| row.except(:value) },
         suggested_budget_total: format_money(budget_total),
         left_after_budget: format_money(mean_income - budget_total)

@@ -501,6 +501,7 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     ], typical[:suggested_budget]
     assert_equal "$225.00", typical[:suggested_budget_total]
     assert_equal "$775.00", typical[:left_after_budget]
+    assert_equal "$775.00", typical[:mean_net]
   end
 
   test "a category with only refunds is not a budget line" do
@@ -526,6 +527,11 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
   test "monthly summary points a budget to the typical-month budget" do
     assert_equal "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
       summary_for_synthetic_history[:for_a_budget]
+  end
+
+  test "monthly summary points a normal month to typical_month" do
+    assert_equal "Not for a normal, typical or usual month: quote typical_month (mean_expenses, mean_income, mean_net, label) instead.",
+      summary_for_synthetic_history[:for_a_normal_month]
   end
 
   test "monthly summary names its own window so it is not taken for the typical month" do
