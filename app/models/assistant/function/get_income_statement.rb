@@ -18,8 +18,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         Spending trends and comparisons:
         - Month over month: pass group_by: "month" for a monthly_series
           (calendar months, unlike get_budget which honors a custom month start).
-          Each month has income, expenses, net and expenses_by_category, so
-          one call answers "how much on <category> in each of the last months"
+          Each month has income, expenses, net and expenses_by_category
+          (top-level categories, each with its subcategory_totals), so one
+          call answers "how much on <category or subcategory> in each of the
+          last months"
         - A normal, typical or usual month: quote typical_month and
           its label. It is always the last 12 full months, whatever range you
           ask for; do not use monthly_summary for this.
@@ -139,7 +141,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         group_by: {
           type: "string",
           enum: [ "none", "month" ],
-          description: "Pass \"month\" to add a monthly_series of income/expenses/net and expenses_by_category per calendar month"
+          description: "Pass \"month\" to add a monthly_series of income/expenses/net and expenses_by_category (with subcategory_totals) per calendar month"
         },
         compare_previous_period: {
           type: "boolean",
@@ -235,7 +237,8 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         expenses: expenses,
         net: income - expenses,
         # Category rollups are family-wide, so a per-account series stays totals only (as scoped_result).
-        categories: account_ids ? nil : top_level_expense_categories(bucket)
+        categories: account_ids ? nil : top_level_expense_categories(bucket),
+        subcategories: account_ids ? nil : expense_subcategories(bucket)
       }
     end
 
@@ -250,16 +253,33 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       unless raw[:categories].nil?
         result[:expenses_by_category] = raw[:categories]
           .sort_by { |_, total| -total }
-          .map { |name, total| { name: name, total: format_money(total) } }
+          .map do |name, total|
+            subs = raw[:subcategories].fetch(name, []).map { |sub, sub_total| { name: sub, total: format_money(sub_total) } }
+            { name: name, total: format_money(total), subcategory_totals: subs }
+          end
       end
       result
     end
 
     # Top-level categories only: a parent's total already includes its subcategories.
+    # Roots use subcategory? so a category whose parent is missing stays a root, as
+    # IncomeStatement counts it (ported from upstream PR commit 816a65bca).
     def top_level_expense_categories(period)
-      income_statement.expense_totals(period: period).category_totals
-        .select { |ct| ct.category.parent_id.nil? && !ct.total.zero? }
+      spent_expense_categories(period).reject { |ct| ct.category.subcategory? }
         .to_h { |ct| [ ct.category.name, ct.total ] }
+    end
+
+    # Parent name => [[subcategory name, total]], largest first.
+    def expense_subcategories(period)
+      spent = spent_expense_categories(period)
+      names = spent.to_h { |ct| [ ct.category.id, ct.category.name ] }
+      spent.select { |ct| ct.category.subcategory? && names.key?(ct.category.parent_id) }
+        .group_by { |ct| names[ct.category.parent_id] }
+        .transform_values { |cts| cts.sort_by { |ct| -ct.total }.map { |ct| [ ct.category.name, ct.total ] } }
+    end
+
+    def spent_expense_categories(period)
+      income_statement.expense_totals(period: period).category_totals.reject { |ct| ct.total.zero? }
     end
 
     # Statistics over full calendar months only, so the model quotes figures
