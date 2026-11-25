@@ -192,6 +192,45 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_not_includes names, "Synthetic excluded weekly"
   end
 
+  test "a suggested row whose payments reports leave out is not a bill and stays out of the totals" do
+    account = accounts(:depository)
+    3.times do |i|
+      account.entries.create!(name: "Synthetic interest charged", date: Date.current - 5.days - (i * 30).days, amount: 400,
+                              currency: "USD", excluded: true, entryable: Transaction.new(kind: "standard"))
+    end
+    @family.recurring_transactions.create!(
+      name: "Synthetic interest charged", account: account, amount: 400, currency: "USD", expected_day_of_month: 1,
+      last_occurrence_date: 5.days.ago.to_date, next_expected_date: 25.days.from_now.to_date,
+      status: "suggested", occurrence_count: 3
+    )
+
+    result = @fn.call
+
+    assert_not_includes result[:suggested_by_sure].map { |rt| rt[:name] }, "Synthetic interest charged"
+    assert_equal [ "Synthetic interest charged" ], result[:suggested_not_counted_in_reports].map { |rt| rt[:name] }
+    assert_nil result[:suggested_totals_by_currency]["USD"]
+    assert_equal "$15.99", result[:all_bills_monthly_total]
+  end
+
+  test "a suggested row with no matching payments stays a bill" do
+    @family.recurring_transactions.create!(
+      name: "Synthetic water bill", account: accounts(:depository), amount: 37, currency: "USD", expected_day_of_month: 9,
+      last_occurrence_date: 20.days.ago.to_date, next_expected_date: 10.days.from_now.to_date,
+      status: "suggested", occurrence_count: 3
+    )
+
+    assert_equal [ "Synthetic water bill" ], @fn.call[:suggested_by_sure].map { |rt| rt[:name] }
+  end
+
+  test "bills from history say they are not set up in Sure" do
+    create_weekly_payments(name: "Synthetic swim school", amount: 30)
+
+    row = @fn.call[:bills_from_history].find { |r| r[:name] == "Synthetic swim school" }
+
+    assert_equal "found in history, not set up in Sure", row[:status]
+    assert_includes Assistant::Function::GetRecurringTransactions.description, "Never call them confirmed"
+  end
+
   test "description tells the model not to offer a write as the first step" do
     assert_includes Assistant::Function::GetRecurringTransactions.description, "all_bills_monthly_total"
     assert_includes Assistant::Function::GetRecurringTransactions.description, "Do not offer to create"

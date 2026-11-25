@@ -25,7 +25,11 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
           suggested_income_by_sure holds detected income (not bills).
         - bills_from_history: payees paid 3 or more times in the last 90 days
           that neither list has, with a fixed amount or a monthly cadence
-          (for example weekly childcare, a monthly power bill).
+          (for example weekly childcare, a monthly power bill). They are not
+          set up in Sure. Never call them confirmed.
+        - suggested_not_counted_in_reports: detected rows whose payments the
+          reports leave out (for example excluded loan interest). Not bills;
+          not in any total.
         - everyday_spending_from_history: weekly or fortnightly payees with
           varying amounts (groceries, dining, fuel). These are not bills.
         - all_bills_monthly_total: confirmed + suggested + bills_from_history,
@@ -88,6 +92,11 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
     if status == "active" && params["upcoming_within_days"].blank?
       all_suggested = family.recurring_transactions.accessible_by(user).where(status: "suggested")
         .includes(:merchant, :account, :destination_account)
+      # A detected row whose payments the reports leave out (excluded loan interest, for
+      # example) is not a bill: the reports count that money another way.
+      not_counted_ids = all_suggested.select { |rt| payments_not_counted_in_reports?(rt) }.map(&:id)
+      result[:suggested_not_counted_in_reports] = all_suggested.where(id: not_counted_ids).map { |rt| serialize(rt) }
+      all_suggested = all_suggested.where.not(id: not_counted_ids)
       # Outflows are bills; a negative amount is expected income (a salary).
       suggested = all_suggested.where("recurring_transactions.amount > 0")
       suggested_income = all_suggested.where("recurring_transactions.amount < 0")
@@ -98,7 +107,7 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       known = (rows + all_suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
       history = repeat_payments_from_history(known_names: known)
       bills, everyday = history.partition { |p| p[:amount_pattern] == "fixed" || p[:cadence] == "monthly" }
-      result[:bills_from_history] = bills.map { |p| p.except(:monthly_value) }
+      result[:bills_from_history] = bills.map { |p| p.except(:monthly_value).merge(status: "found in history, not set up in Sure") }
       result[:everyday_spending_from_history] = everyday.map { |p| p.except(:monthly_value) }
       history_bills = bills.sum { |p| p[:monthly_value].round(2) }
       result[:bills_from_history_monthly_total] = Money.new(history_bills, family.currency).format
@@ -208,6 +217,19 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       end
 
       payments.sort_by { |p| -p[:monthly_value] }
+    end
+
+    # True when the row's recent payments exist and the reports count none of them.
+    def payments_not_counted_in_reports?(recurring)
+      name = normalize(recurring.name || recurring.merchant&.name)
+      return false if name.blank? || recurring.account.nil?
+
+      recent = Transaction.joins(:entry).where(entries: { account_id: recurring.account_id })
+        .where("entries.date >= ?", Date.current - HISTORY_LOOKBACK - 30.days)
+        .includes(entry: :account).select { |t| normalize(t.entry.name) == name }
+      return false if recent.empty?
+
+      recent.none? { |t| Assistant::Function::GetTransactions.counted_in_reports?(t) }
     end
 
     def normalize(name)
