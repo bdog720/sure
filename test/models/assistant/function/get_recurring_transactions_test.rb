@@ -122,6 +122,20 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal "$130.00", result[:bills_from_history_monthly_total]
   end
 
+  test "an explicit active status still returns the suggested and history lists" do
+    create_weekly_payments(name: "Synthetic swim school", amount: 30)
+
+    result = @fn.call("status" => "active")
+
+    assert_includes result[:bills_from_history].map { |r| r[:name] }, "Synthetic swim school"
+    assert result.key?(:suggested_by_sure)
+  end
+
+  test "status all or a date window returns that list alone" do
+    assert_not @fn.call("status" => "all").key?(:bills_from_history)
+    assert_not @fn.call("upcoming_within_days" => 30).key?(:bills_from_history)
+  end
+
   test "weekly payments with varying amounts are everyday spending, a monthly one is a bill" do
     create_varying_payments(name: "Synthetic grocer", amounts: [ 41, 58, 47, 66, 52 ], gap_days: 7)
     create_varying_payments(name: "Synthetic power", amounts: [ 120, 175, 140 ], gap_days: 30)

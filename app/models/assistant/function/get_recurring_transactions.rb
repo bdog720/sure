@@ -83,8 +83,8 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       totals_by_currency: totals_by_currency(scope)
     }
 
-    # Default call only: a status or window filter asks for that list alone.
-    if params["status"].blank? && params["upcoming_within_days"].blank?
+    # The default (active) list only: "all", "inactive" or a date window asks for that list alone.
+    if status == "active" && params["upcoming_within_days"].blank?
       suggested = family.recurring_transactions.accessible_by(user).where(status: "suggested")
         .includes(:merchant, :account, :destination_account)
       result[:suggested_by_sure] = suggested.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
