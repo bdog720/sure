@@ -181,7 +181,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
     )
   end
 
+  ARRAY_PARAMS = %w[types statuses account_ids accounts categories merchants tags].freeze
+
   def call(params = {})
+    params = with_array_params(params)
     search_params = params.except("order", "page", "page_size", "sort_by", "counted_in_reports")
     counted_only = ActiveModel::Type::Boolean.new.cast(params["counted_in_reports"])
     # The types filter drops every transfer kind, loan repayments too, so in the
@@ -346,6 +349,17 @@ class Assistant::Function::GetTransactions < Assistant::Function
         income_money: Money.new(row[1], family.currency),
         expense_money: Money.new(row[0], family.currency)
       )
+    end
+
+    # Small models sometimes send an array as a JSON string ("[\"expense\"]").
+    def with_array_params(params)
+      params.to_h.each_with_object({}) do |(key, value), result|
+        result[key] = if ARRAY_PARAMS.include?(key) && value.is_a?(String) && value.strip.start_with?("[")
+          JSON.parse(value) rescue value
+        else
+          value
+        end
+      end
     end
 
     def apply_direction(query, types)
