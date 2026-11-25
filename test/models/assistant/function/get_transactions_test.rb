@@ -433,19 +433,6 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_not @function.call("search" => "no such row").key?(:pending_transfers)
   end
 
-  test "a page with uncategorised rows ends with a next step that does not offer to categorise" do
-    accounts(:depository).entries.create!(name: "Synthetic open row", date: 2.days.ago.to_date, amount: 12,
-                                          currency: "USD", entryable: Transaction.new(kind: "standard"))
-    accounts(:depository).entries.create!(name: "Synthetic done row", date: 2.days.ago.to_date, amount: 12,
-                                          currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
-
-    result = @function.call("search" => "Synthetic open")
-
-    assert_equal :next_step, result.keys.last
-    assert_includes result[:next_step], "Do not offer to categorise"
-    assert_not @function.call("search" => "Synthetic done").key?(:next_step)
-  end
-
   test "earlier category needs a clear majority of at least 3 earlier rows" do
     account = accounts(:depository)
     [ categories(:food_and_drink), categories(:one), categories(:food_and_drink), categories(:one) ].each_with_index do |category, i|

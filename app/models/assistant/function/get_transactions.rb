@@ -286,15 +286,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       total_pages: pagy.pages,
       total_income: totals.income_money.format,
       total_expenses: totals.expense_money.format
-    ).merge(categorise_next_step(normalized_transactions))
-  end
-
-  # The prompt rule alone did not stop "Would you like me to categorize these?"
-  # after "Do not change anything"; a last key in the result did, for budgets.
-  def categorise_next_step(rows)
-    return {} unless rows.any? { |row| row[:category].nil? && !row[:is_transfer] }
-
-    { next_step: "Suggest categories only. Do not offer to categorise or change these rows; the user asks if they want that." }
+    )
   end
 
   # A matched transfer stays "pending" (kind standard, counted as spending) until the
