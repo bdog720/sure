@@ -31,8 +31,9 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
           the reports do not count their payments. Do not list them.
         - everyday_spending_from_history: weekly or fortnightly payees with
           varying amounts (groceries, dining, fuel). These are not bills.
-        - all_bills_monthly_total: confirmed + suggested + bills_from_history,
-          per month. Quote it for "what bills do we pay each month".
+        - monthly_bills_total: the one monthly bills total, with its parts
+          (confirmed, suggested_by_sure, from_history). Quote total for "what
+          bills do we pay each month"; never add the parts again.
         Do not offer to create recurring items unless the user asks.
       INSTRUCTIONS
     end
@@ -104,7 +105,6 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       suggested = all_suggested.where("recurring_transactions.amount > 0")
       suggested_income = all_suggested.where("recurring_transactions.amount < 0")
       result[:suggested_by_sure] = suggested.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
-      result[:suggested_totals_by_currency] = sum_by_currency(suggested.where(destination_account_id: nil))
       result[:suggested_income_by_sure] = suggested_income.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
 
       known = (rows + all_suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
@@ -113,13 +113,19 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       result[:bills_from_history] = bills.map { |p| p.except(:monthly_value).merge(status: "found in history, not set up in Sure") }
       result[:everyday_spending_from_history] = everyday.map { |p| p.except(:monthly_value) }
       history_bills = bills.sum { |p| p[:monthly_value].round(2) }
-      result[:bills_from_history_monthly_total] = Money.new(history_bills, family.currency).format
 
       confirmed = family.recurring_transactions.accessible_by(user)
         .where(status: "active", destination_account_id: nil, currency: family.currency)
         .where("recurring_transactions.amount > 0").sum(:amount)
       unconfirmed = suggested.where(destination_account_id: nil, currency: family.currency).sum(:amount)
-      result[:all_bills_monthly_total] = Money.new(confirmed + unconfirmed + history_bills, family.currency).format
+      # One total with named parts: with several totals a small model added a part twice.
+      result[:monthly_bills_total] = {
+        confirmed: Money.new(confirmed, family.currency).format,
+        suggested_by_sure: Money.new(unconfirmed, family.currency).format,
+        from_history: Money.new(history_bills, family.currency).format,
+        total: Money.new(confirmed + unconfirmed + history_bills, family.currency).format,
+        how: "total = confirmed + suggested_by_sure + from_history. Quote total; do not add the parts again."
+      }
     end
 
     result

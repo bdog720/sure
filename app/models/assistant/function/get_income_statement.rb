@@ -41,6 +41,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           change, largest first.
         - This year vs last year: pass compare_same_period_last_year: true for
           the same dates one year earlier (same_period_last_year).
+          "This year" is 1 January of the year in Today's date up to today.
         - data_start_date is the first transaction. When a period starts
           before it, data_note says so: tell the user.
         - Per account: pass account_ids from get_accounts (totals only; the

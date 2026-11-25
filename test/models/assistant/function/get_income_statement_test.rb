@@ -507,6 +507,11 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_equal "mean of the 3 full months Apr 2019 to Jun 2019 (the range asked for)", summary[:label]
   end
 
+  test "description defines this year as the calendar year of today's date" do
+    assert_includes Assistant::Function::GetIncomeStatement.description,
+      "\"This year\" is 1 January of the year in Today's date up to today"
+  end
+
   test "description sends a normal month and a budget to typical_month" do
     description = Assistant::Function::GetIncomeStatement.description
 

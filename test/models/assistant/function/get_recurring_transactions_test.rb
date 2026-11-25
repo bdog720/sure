@@ -89,7 +89,7 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
 
     assert result[:recurring_transactions].all? { |rt| rt[:status] == "active" }
     assert_equal [ "Synthetic water bill" ], result[:suggested_by_sure].map { |rt| rt[:name] }
-    assert_equal "$37.00", result[:suggested_totals_by_currency]["USD"]
+    assert_equal "$37.00", result[:monthly_bills_total][:suggested_by_sure]
   end
 
   def create_weekly_payments(name:, amount:, **entry_attrs)
@@ -119,7 +119,7 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal 5, row[:occurrences]
     assert_equal "$30.00", row[:typical_amount]
     assert_equal "$130.00", row[:monthly_equivalent]
-    assert_equal "$130.00", result[:bills_from_history_monthly_total]
+    assert_equal "$130.00", result[:monthly_bills_total][:from_history]
   end
 
   test "suggested income is listed apart and stays out of the bills totals" do
@@ -139,8 +139,8 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
 
     assert_equal [ "Synthetic water bill" ], result[:suggested_by_sure].map { |rt| rt[:name] }
     assert_equal [ "Synthetic salary" ], result[:suggested_income_by_sure].map { |rt| rt[:name] }
-    assert_equal "$37.00", result[:suggested_totals_by_currency]["USD"]
-    assert_equal "$52.99", result[:all_bills_monthly_total]
+    assert_equal "$37.00", result[:monthly_bills_total][:suggested_by_sure]
+    assert_equal "$52.99", result[:monthly_bills_total][:total]
   end
 
   test "an explicit active status still returns the suggested and history lists" do
@@ -180,7 +180,12 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     result = @fn.call
 
     # $15.99 confirmed (fixture) + $37.00 suggested + $130.00 from history
-    assert_equal "$182.99", result[:all_bills_monthly_total]
+    assert_equal({ confirmed: "$15.99", suggested_by_sure: "$37.00", from_history: "$130.00", total: "$182.99",
+                   how: "total = confirmed + suggested_by_sure + from_history. Quote total; do not add the parts again." },
+                 result[:monthly_bills_total])
+    %i[suggested_totals_by_currency bills_from_history_monthly_total all_bills_monthly_total].each do |key|
+      assert_not result.key?(key), "#{key}: one bills total only, so the model cannot add a part twice"
+    end
   end
 
   test "repeat payments from history leave out rows that reports do not count" do
@@ -210,8 +215,8 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_not result.key?(:suggested_not_counted_in_reports), "no names: the model listed them as payments"
     assert_equal 1, result[:left_out_detected_rows][:count]
     assert_includes result[:left_out_detected_rows][:reason], "not bills"
-    assert_nil result[:suggested_totals_by_currency]["USD"]
-    assert_equal "$15.99", result[:all_bills_monthly_total]
+    assert_equal "$0.00", result[:monthly_bills_total][:suggested_by_sure]
+    assert_equal "$15.99", result[:monthly_bills_total][:total]
   end
 
   test "a suggested row with no matching payments stays a bill" do
@@ -234,7 +239,7 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
   end
 
   test "description tells the model not to offer a write as the first step" do
-    assert_includes Assistant::Function::GetRecurringTransactions.description, "all_bills_monthly_total"
+    assert_includes Assistant::Function::GetRecurringTransactions.description, "monthly_bills_total"
     assert_includes Assistant::Function::GetRecurringTransactions.description, "Do not offer to create"
   end
 end
