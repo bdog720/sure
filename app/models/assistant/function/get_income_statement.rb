@@ -606,6 +606,16 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
 
   public
 
+    # Used by get_balance_sheet for "months of spending the cash covers": the
+    # same window and rule as typical_month. nil when there is no full month.
+    def typical_expenses
+      window = typical_window
+      return nil if window.is_a?(Hash)
+
+      months, window_start, window_end = window
+      { amount: (months.sum { |m| m[:expenses] } / months.size.to_d).round(2), label: window_label(months, window_start, window_end) }
+    end
+
     # Used by suggest_monthly_budget: the model picked its own window for a
     # budget when the lines sat inside a result with a date range.
     def budget_suggestion

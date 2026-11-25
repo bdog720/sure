@@ -48,4 +48,29 @@ class Assistant::Function::GetBalanceSheetTest < ActiveSupport::TestCase
 
     assert_equal "too_many_points", result[:error]
   end
+
+  test "gives the cash total as the balance sheet page shows it, with its accounts" do
+    group = @user.family.balance_sheet(user: @user).assets.account_groups.find { |g| g.key == "depository" }
+
+    cash = @fn.call({})[:cash]
+
+    assert_equal group.total_money.format, cash[:total]
+    assert_equal group.accounts.map(&:name).sort, cash[:accounts].map { |a| a[:name] }.sort
+  end
+
+  test "says how many months of typical spending the cash covers" do
+    Assistant::Function::GetIncomeStatement.any_instance.stubs(:typical_expenses).returns(
+      { amount: 1000.to_d, label: "mean of the 12 full months Nov 2025 to Oct 2026" })
+    group = @user.family.balance_sheet(user: @user).assets.account_groups.find { |g| g.key == "depository" }
+
+    cash = @fn.call({})[:cash]
+
+    assert_equal (group.total / 1000).round(1).to_s, cash[:months_covered]
+    assert_equal "$1,000.00", cash[:typical_monthly_expenses]
+    assert_includes cash[:typical_label], "12 full months"
+  end
+
+  test "the accounts tool sends a cash total here" do
+    assert_includes Assistant::Function::GetAccounts.description, "get_balance_sheet"
+  end
 end

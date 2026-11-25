@@ -20,8 +20,10 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         transfers, which move money between the user's own accounts.
 
         The default call also gives:
+        Each row has set_up_in_sure: only rows with "yes" are set up in Sure.
         - suggested_by_sure: bills Sure detected that the user has not
-          confirmed. They are real bills; say they are unconfirmed.
+          confirmed. They are real bills; say they are unconfirmed, and do not
+          list them as set up in Sure.
           suggested_income_by_sure holds detected income (not bills).
         - bills_from_history: payees paid 3 or more times in the last 90 days
           that neither list has, with a fixed amount or a monthly cadence
@@ -132,7 +134,10 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
   end
 
   private
+    SET_UP = { "active" => "yes", "suggested" => "no: suggested by Sure, not confirmed", "inactive" => "no: stopped in Sure" }.freeze
+
     def serialize(recurring)
+      next_date, note = next_payment_date(recurring.next_expected_date)
       {
         id: recurring.id,
         name: recurring.name || recurring.merchant&.name,
@@ -140,8 +145,10 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         expected_amount_range: expected_amount_range(recurring),
         currency: recurring.currency,
         status: recurring.status,
+        set_up_in_sure: SET_UP.fetch(recurring.status, recurring.status),
         expected_day_of_month: recurring.expected_day_of_month,
-        next_expected_date: recurring.next_expected_date,
+        next_expected_date: next_date,
+        next_date_note: note,
         last_occurrence_date: recurring.last_occurrence_date,
         occurrence_count: recurring.occurrence_count,
         is_manual: recurring.manual?,
@@ -149,6 +156,16 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         account: account_ref(recurring.account),
         destination_account: account_ref(recurring.destination_account)
       }.compact
+    end
+
+    # The model quoted Sure's next_expected_date as the next payment after the
+    # date had passed. Monthly steps, as the detector uses.
+    def next_payment_date(date)
+      return [ date, nil ] if date.nil? || date >= Date.current
+
+      rolled = date
+      rolled = rolled >> 1 while rolled < Date.current
+      [ rolled, "Sure expected a payment on #{date.iso8601}; that date has passed. #{rolled.iso8601} is the next expected date after today." ]
     end
 
     def account_ref(account)

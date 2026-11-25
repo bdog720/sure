@@ -34,7 +34,8 @@ class Assistant::Function::GetAccounts < Assistant::Function
         Pass include_balance_series: true only when the user asks about balance
         history; the series is omitted by default to keep responses small.
         For one account's transfers in, spending and month-end balances, use
-        get_account_months instead.
+        get_account_months instead. For the cash total and the months of
+        spending it covers, use get_balance_sheet (cash).
       INSTRUCTIONS
     end
   end

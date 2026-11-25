@@ -24,6 +24,12 @@ class Assistant::Function::GetBudget < Assistant::Function
         - `prior_months` (optional): integer 0..#{MAX_PRIOR_MONTHS}. Number of months
           preceding the target month to include for trend comparison. Default 0.
 
+        Each month has a label. A month with no budget, or with a budget that has
+        no amounts, has budget: "none: ..." and no figures: say so for that month.
+        over_budget and under_half list the categories of each month (Uncategorized
+        included); months_over_budget counts in how many months each category went
+        over. Quote these lists; do not work them out yourself.
+
         Example (current month only):
 
         ```

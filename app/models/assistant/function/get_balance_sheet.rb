@@ -16,6 +16,7 @@ class Assistant::Function::GetBalanceSheet < Assistant::Function
         This is great for answering questions like:
         - What is the user's net worth?  What is it composed of?
         - How has the user's wealth changed over time?
+        - What is our cash total, and how many months of spending does it cover? (cash)
 
         For "net worth over time" questions, pass a named period (or a custom
         start_date and end_date) and an interval to control the granularity of
@@ -80,7 +81,8 @@ class Assistant::Function::GetBalanceSheet < Assistant::Function
         current: balance_sheet.liabilities.total_money.format,
         monthly_history: historical_data(period, interval, classification: "liability")
       },
-      insights: insights_data
+      insights: insights_data,
+      cash: cash_data
     }
   end
 
@@ -142,6 +144,26 @@ class Assistant::Function::GetBalanceSheet < Assistant::Function
       {
         debt_to_asset_ratio: number_to_percentage(ratio * 100, precision: 0)
       }
+    end
+
+    # Asked for the cash total and the months it covers, the model added the
+    # account balances itself and gave a different total on every run.
+    def cash_data
+      group = balance_sheet.assets.account_groups.find { |g| g.key == "depository" }
+      return { total: Money.new(0, family.currency).format, accounts: [], note: "The user has no cash accounts." } unless group
+
+      result = {
+        total: group.total_money.format,
+        accounts: group.accounts.map { |a| { name: a.name, balance: Money.new(a.converted_balance, family.currency).format } }
+      }
+      typical = Assistant::Function::GetIncomeStatement.new(user).typical_expenses
+      if typical && typical[:amount].positive?
+        result[:typical_monthly_expenses] = Money.new(typical[:amount], family.currency).format
+        result[:typical_label] = typical[:label]
+        result[:months_covered] = (group.total / typical[:amount]).round(1).to_s
+      end
+      result[:how] = "total is the Cash group of the balance sheet; months_covered is total divided by typical_monthly_expenses. Quote them; do not add the balances yourself."
+      result
     end
 
     def error(key, message)

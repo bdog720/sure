@@ -242,4 +242,34 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_includes Assistant::Function::GetRecurringTransactions.description, "monthly_bills_total"
     assert_includes Assistant::Function::GetRecurringTransactions.description, "Do not offer to create"
   end
+
+  test "each bill says whether it is set up in Sure" do
+    account = @family.accounts.visible.first
+    @family.recurring_transactions.create!(name: "Synthetic gym", account: account, amount: 30, currency: "USD", expected_day_of_month: 4,
+                                           last_occurrence_date: 20.days.ago.to_date, next_expected_date: 10.days.from_now.to_date,
+                                           status: "active", occurrence_count: 4)
+    @family.recurring_transactions.create!(name: "Synthetic water bill", account: account, amount: 37, currency: "USD", expected_day_of_month: 9,
+                                           last_occurrence_date: 20.days.ago.to_date, next_expected_date: 10.days.from_now.to_date,
+                                           status: "suggested", occurrence_count: 3)
+
+    result = @fn.call({})
+    gym = result[:recurring_transactions].find { |r| r[:name] == "Synthetic gym" }
+    water = result[:suggested_by_sure].find { |r| r[:name] == "Synthetic water bill" }
+
+    assert_equal "yes", gym[:set_up_in_sure]
+    assert_equal "no: suggested by Sure, not confirmed", water[:set_up_in_sure]
+  end
+
+  test "a next expected date that has passed moves to the next one after today, with a note" do
+    passed = Date.current - 10.days
+    @family.recurring_transactions.create!(name: "Synthetic gym", account: @family.accounts.visible.first, amount: 30, currency: "USD",
+                                           expected_day_of_month: passed.day, last_occurrence_date: passed << 1,
+                                           next_expected_date: passed, status: "active", occurrence_count: 4)
+
+    row = @fn.call({})[:recurring_transactions].find { |r| r[:name] == "Synthetic gym" }
+
+    assert_operator row[:next_expected_date], :>=, Date.current
+    assert_equal passed.day, row[:next_expected_date].day unless passed.day > row[:next_expected_date].end_of_month.day
+    assert_includes row[:next_date_note], passed.iso8601
+  end
 end
