@@ -342,9 +342,9 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
   end
 
   test "a row in a pending transfer says so, so the model does not guess a category" do
-    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
-    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
     Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
 
@@ -420,9 +420,9 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
   end
 
   test "a result with rows in a pending transfer says so at the top" do
-    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
-    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
     Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
 
@@ -467,9 +467,9 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
   end
 
   test "a categorised row and a row in a pending transfer get no earlier category value" do
-    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
-    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -4321,
                                                     currency: "USD", entryable: Transaction.new(kind: "standard"))
     Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
     accounts(:depository).entries.create!(name: "Synthetic known shop", date: 2.days.ago.to_date, amount: 12,
