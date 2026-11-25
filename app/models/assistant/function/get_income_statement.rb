@@ -26,6 +26,8 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           its label. It is always the last 12 full months, whatever range you
           ask for; do not use monthly_summary for this.
         - A budget: call suggest_monthly_budget. This tool has no budget lines.
+        - Money transferred into or out of one account, or its month-end balance:
+          call get_account_months. This tool leaves transfers out.
         - Averages, highest or lowest month for a range the user names:
           group_by: "month" also returns monthly_summary, computed over full
           months only (part months and months before the first transaction are

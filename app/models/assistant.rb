@@ -80,6 +80,7 @@ module Assistant
         Function::GetIncomeStatement,
         Function::GetBudget,
         Function::SuggestMonthlyBudget,
+        Function::GetAccountMonths,
         Function::ImportBankStatement,
         Function::SearchFamilyFiles,
         Function::CreateGoal,

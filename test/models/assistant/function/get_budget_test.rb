@@ -7,6 +7,10 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     @function = Assistant::Function::GetBudget.new(@user)
   end
 
+  def past_budget(start)
+    Budget.find_or_bootstrap(@family, start_date: start, user: @user).tap { |b| b.update_columns(budgeted_spending: 500) }
+  end
+
   test "has correct name" do
     assert_equal "get_budget", @function.name
   end
@@ -46,7 +50,8 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
         family: @family,
         start_date: prior_start,
         end_date: prior_start.end_of_month,
-        currency: @family.currency
+        currency: @family.currency,
+        budgeted_spending: 500
       )
     end
 
@@ -64,18 +69,19 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     result = @function.call("prior_months" => 3)
 
     assert_equal initial_count, Budget.count, "no prior budgets should be created as a side effect"
-    assert_equal 1, result[:months].length
-    assert_equal 3, result[:months_unavailable]
+    assert_equal 4, result[:months].length
+    assert_equal 3, result[:months].count { |m| m[:budget].to_s.start_with?("none") }
+    assert_not result.key?(:months_unavailable)
   end
 
   test "clamps prior_months above MAX_PRIOR_MONTHS" do
     result = @function.call("prior_months" => 99)
-    considered = result[:months].length + (result[:months_unavailable] || 0)
-    assert_operator considered, :<=, Assistant::Function::GetBudget::MAX_PRIOR_MONTHS + 1
+    assert_operator result[:months].length, :<=, Assistant::Function::GetBudget::MAX_PRIOR_MONTHS + 1
   end
 
   test "accepts YYYY-MM month format" do
     target = Date.current.beginning_of_month << 1
+    past_budget(target)
     result = @function.call("month" => target.strftime("%Y-%m"))
 
     assert_equal 1, result[:months].length
@@ -84,6 +90,7 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
   test "accepts MMM-YYYY month format" do
     target = Date.current.beginning_of_month << 1
+    past_budget(target)
     result = @function.call("month" => target.strftime("%b-%Y").downcase)
 
     assert_equal target, result[:months].first[:period][:start_date]
@@ -93,6 +100,7 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     @family.update!(month_start_day: 15)
     target = Date.new(Date.current.year, Date.current.month, 15) - 2.months
     slug = target.strftime("%b-%Y").downcase
+    past_budget(target)
 
     result = @function.call("month" => slug)
 
@@ -112,8 +120,8 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
     result = @function.call("prior_months" => 1)
 
-    assert_equal 1, result[:months].length, "another member's personal budget must not surface as a trend month"
-    assert_equal 1, result[:months_unavailable]
+    assert_equal 2, result[:months].length
+    assert result[:months].first[:budget].to_s.start_with?("none"), "another member's personal budget must not surface as a trend month"
   end
 
   test "raises on invalid month format" do
@@ -163,6 +171,7 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
   test "suggested_daily_spending omitted on non-current months" do
     target = Date.current.beginning_of_month << 1
+    past_budget(target)
     result = @function.call("month" => target.strftime("%Y-%m"))
     past = result[:months].first
 
@@ -190,6 +199,91 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
        available_to_spend percent_of_budget_spent overage_percent].each do |key|
       assert totals.key?(key), "totals should include #{key}"
     end
+  end
+
+  test "a prior month with no budget is named in its place, between the months that have one" do
+    current_start = Date.current.beginning_of_month
+    first = current_start << 2
+    Budget.create!(family: @family, start_date: first, end_date: first.end_of_month, currency: @family.currency)
+
+    months = @function.call("prior_months" => 2)[:months]
+
+    assert_equal [ first, current_start << 1, current_start ].map { |d| d.strftime("%b %Y") }, months.map { |m| m[:label] }
+    assert_equal Assistant::Function::GetBudget::NO_BUDGET, months.second[:budget]
+    assert_not months.second.key?(:categories)
+  end
+
+  test "a future month with no budget is not created" do
+    target = Date.current.beginning_of_month >> 1
+    @family.budgets.where(start_date: target).destroy_all
+
+    assert_no_difference "Budget.count" do
+      month = @function.call("month" => target.strftime("%Y-%m"))[:months].first
+      assert_equal Assistant::Function::GetBudget::NO_BUDGET, month[:budget]
+    end
+  end
+
+  test "each month lists the categories over budget and under half of their budget" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    food = budget.budget_categories.find { |bc| bc.category == categories(:food_and_drink) }
+    food.update!(budgeted_spending: 100)
+    other = budget.budget_categories.find { |bc| bc.category == categories(:one) }
+    other.update!(budgeted_spending: 200)
+    accounts(:depository).entries.create!(name: "Synthetic over row", date: Date.current.beginning_of_month, amount: 150,
+                                          currency: "USD", entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    month = @function.call({})[:months].first
+
+    assert_includes month[:over_budget], "Food & Drink"
+    assert_includes month[:under_half], categories(:one).name
+    assert_not_includes month[:under_half], "Food & Drink"
+  end
+
+  test "counts across the months how often each category went over budget" do
+    current_start = Date.current.beginning_of_month
+    [ current_start << 1, current_start ].each do |start|
+      budget = past_budget(start)
+      budget.budget_categories.find { |bc| bc.category == categories(:food_and_drink) }.update!(budgeted_spending: 10)
+      accounts(:depository).entries.create!(name: "Synthetic over row", date: start + 1.day, amount: 90,
+                                            currency: "USD", entryable: Transaction.new(category: categories(:food_and_drink)))
+    end
+
+    result = @function.call("prior_months" => 1)
+
+    assert_equal 2, result[:months_over_budget]["Food & Drink"]
+  end
+
+  test "uncategorised spending is a line when there is any" do
+    accounts(:depository).entries.create!(name: "Synthetic loose row", date: Date.current.beginning_of_month, amount: 40,
+                                          currency: "USD", entryable: Transaction.new)
+
+    line = @function.call({})[:months].first[:categories].find { |c| c[:name] == Category.uncategorized_name }
+
+    assert line, "the Uncategorized line should be in categories"
+    assert_operator line[:actual].delete("^0-9.").to_f, :>=, 40
+  end
+
+  test "a month whose budget has no amounts set counts as no budget" do
+    target = Date.current.beginning_of_month << 1
+    Budget.create!(family: @family, start_date: target, end_date: target.end_of_month, currency: @family.currency)
+
+    month = @function.call("month" => target.strftime("%Y-%m"))[:months].first
+
+    assert_equal Assistant::Function::GetBudget::NO_BUDGET_AMOUNTS, month[:budget]
+  end
+
+  test "a past month with no budget is not created" do
+    target = Date.current.beginning_of_month << 4
+    @family.budgets.where(start_date: target).destroy_all
+
+    assert_no_difference "Budget.count" do
+      assert_equal Assistant::Function::GetBudget::NO_BUDGET, @function.call("month" => target.strftime("%Y-%m"))[:months].first[:budget]
+    end
+  end
+
+  test "description tells the model about months with no budget and the category lists" do
+    %w[none over_budget under_half months_over_budget].each { |word| assert_includes @function.description, word }
   end
 
   private

@@ -60,26 +60,31 @@ class Assistant::Function::GetBudget < Assistant::Function
     )
   end
 
+  # A month with no budget was dropped and only counted; the model then named a
+  # month that was never asked for (the next one) to fill the gap.
+  NO_BUDGET = "none: no budget was set for this month".freeze
+  # Opening a month in Sure creates an empty budget; the model read it as a budget.
+  NO_BUDGET_AMOUNTS = "none: the budget for this month was opened in Sure but has no amounts set".freeze
+
   def call(params = {})
     target_start = resolve_month_start(params["month"])
     prior = [ params["prior_months"].to_i, 0 ].max
     prior = [ prior, MAX_PRIOR_MONTHS ].min
 
     month_starts = (0..prior).map { |offset| shift_months(target_start, -offset) }.reverse
-    requested = month_starts.count { |start_date| Budget.budget_date_valid?(start_date, family: family) }
 
-    months = month_starts.filter_map do |start_date|
-      next unless Budget.budget_date_valid?(start_date, family: family)
-      build_month_payload(start_date, bootstrap: start_date == target_start)
+    months = month_starts.map do |start_date|
+      # Only the current month is bootstrapped, as the budget page does; a read
+      # for another month must not create a budget record.
+      payload = (build_month_payload(start_date, bootstrap: start_date == target_start && start_date == resolve_month_start(nil)) if Budget.budget_date_valid?(start_date, family: family))
+      payload || { month: Budget.date_to_param(start_date), label: month_label(start_date), budget: NO_BUDGET }
     end
 
-    result = {
+    {
       currency: family.currency,
-      months: months
+      months: months,
+      months_over_budget: months_over_budget(months)
     }
-    unavailable = requested - months.length
-    result[:months_unavailable] = unavailable if unavailable > 0
-    result
   end
 
   private
@@ -95,11 +100,19 @@ class Assistant::Function::GetBudget < Assistant::Function
         )
       end
       return nil unless budget
+      return { month: budget.to_param, label: month_label(budget.start_date), budget: NO_BUDGET_AMOUNTS } unless budget.initialized?
 
       groups = BudgetCategory::Group.for(budget.budget_categories)
+      categories = groups.map { |group| serialize_group(group, include_daily_suggestion: budget.current?) }
+      uncategorized = budget.uncategorized_budget_category
+      if uncategorized.actual_spending.to_d.positive?
+        categories << serialize_category(uncategorized, include_daily_suggestion: false).merge(subcategories: [])
+      end
+      lines = categories.flat_map { |c| [ c ] + c[:subcategories].reject { |sub| sub[:inherits_parent_budget] } }
 
       {
         month: budget.to_param,
+        label: month_label(budget.start_date),
         period: {
           start_date: budget.start_date,
           end_date: budget.end_date
@@ -120,9 +133,26 @@ class Assistant::Function::GetBudget < Assistant::Function
           actual_income: format_money(budget.actual_income),
           remaining_expected_income: format_money((budget.expected_income || 0) - budget.actual_income)
         },
-        categories: groups.map { |group| serialize_group(group, include_daily_suggestion: budget.current?) }
+        over_budget: lines.select { |c| c[:status] == "over_budget" }.map { |c| c[:name] },
+        under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }.map { |c| c[:name] },
+        categories: categories.map { |c| strip_amounts(c) }
       }
     end
+
+    def strip_amounts(category)
+      category.except(:budgeted_amount, :actual_amount).tap do |c|
+        c[:subcategories] = c[:subcategories].map { |sub| sub.except(:budgeted_amount, :actual_amount) } if c[:subcategories]
+      end
+    end
+
+    def months_over_budget(months)
+      months.flat_map { |m| Array(m[:over_budget]) }.tally.sort_by { |name, count| [ -count, name ] }.to_h
+    end
+
+    def month_label(start_date)
+      family.uses_custom_month_start? ? "#{start_date.strftime('%-d %b %Y')} to #{(shift_months(start_date, 1) - 1).strftime('%-d %b %Y')}" : start_date.strftime("%b %Y")
+    end
+
 
     def serialize_group(group, include_daily_suggestion:)
       parent = group.budget_category
@@ -141,6 +171,8 @@ class Assistant::Function::GetBudget < Assistant::Function
         name: bc.name,
         budgeted: format_money(bc.display_budgeted_spending),
         actual: format_money(bc.actual_spending),
+        budgeted_amount: (bc.display_budgeted_spending || 0).to_d,
+        actual_amount: (bc.actual_spending || 0).to_d,
         available: format_money(bc.available_to_spend),
         percent_spent: format_percent(bc.percent_of_budget_spent || 0),
         status: category_status(bc)
