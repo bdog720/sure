@@ -286,6 +286,19 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     %w[none over_budget under_half months_over_budget].each { |word| assert_includes @function.description, word }
   end
 
+  test "over_budget follows the budget page: spending with no budget counts, Uncategorized included" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 50)
+    budget.update_columns(budgeted_spending: budget.reload.allocated_spending)
+    accounts(:depository).entries.create!(name: "Synthetic loose row", date: Date.current.beginning_of_month, amount: 40,
+                                          currency: "USD", entryable: Transaction.new)
+    assert Budget.find(budget.id).uncategorized_budget_category.any_over_budget?
+
+    month = @function.call({})[:months].first
+
+    assert_includes month[:over_budget], Category.uncategorized_name
+  end
+
   private
     def food_status(spent:, bills_paid:)
       budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)

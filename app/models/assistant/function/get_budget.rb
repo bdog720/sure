@@ -139,7 +139,8 @@ class Assistant::Function::GetBudget < Assistant::Function
           actual_income: format_money(budget.actual_income),
           remaining_expected_income: format_money((budget.expected_income || 0) - budget.actual_income)
         },
-        over_budget: lines.select { |c| c[:status] == "over_budget" }.map { |c| c[:name] },
+        # As the budget page: over its budget, or spending with no budget.
+        over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
         under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }.map { |c| c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
       }
