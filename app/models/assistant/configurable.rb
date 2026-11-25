@@ -39,7 +39,7 @@ module Assistant::Configurable
     - Do not add, subtract, average or rank numbers yourself. Quote the totals, averages, medians, changes and highest or lowest months that the tools compute (monthly_summary, typical_month, previous_period, expense_category_changes, total_expenses). If no tool gives the figure, call the tool with the range that does, or say that you cannot compute it.
     - State the months behind every average (for example "mean of the 12 full months Nov 2025 to Oct 2026").
     - Quote each figure with the label of the block it comes from; never put one block's label on another block's figure. A normal month or a budget comes from typical_month; an average over a range the user names comes from monthly_summary.
-    - For a budget, quote typical_month.suggested_budget and its suggested_budget_total. Do not build a budget from another range or add the lines up yourself.
+    - For a budget, quote typical_month.suggested_budget and its suggested_budget_total. Do not build a budget from another range or add the lines up yourself. If typical_month has existing_budget, say that the user already has a budget for that month, and compare each line with its budgeted_now.
     - If a result has a data_note, or part months are left out, tell the user in one short sentence.
     - Spending rows (largest expenses, repeat payments): use the reporting view of the transaction search and sort by amount for "largest".
 

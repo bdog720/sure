@@ -591,6 +591,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       mean_income = (incomes.sum / count).round(2)
       budget = suggested_budget(months)
       budget_total = budget.sum { |row| row[:value] }
+      existing = existing_budget
+      if existing
+        budget.each { |row| row[:budgeted_now] = format_money(existing.fetch(:lines).fetch(row[:category], 0)) }
+      end
 
       {
         label: "mean of the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}",
@@ -601,21 +605,26 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         median_income: format_money(median(incomes)),
         mean_expenses: format_money((expenses.sum / count).round(2)),
         median_expenses: format_money(median(expenses)),
-        mean_net: format_money(mean_income - (expenses.sum / count).round(2)),
+        mean_net: format_money(mean_income - (expenses.sum / count).round(2))
+      }.merge(existing ? { existing_budget: existing.except(:lines) } : {}).merge(
         suggested_budget: budget.map { |row| row.except(:value) },
         suggested_budget_total: format_money(budget_total),
         left_after_budget: format_money(mean_income - budget_total)
-      }.merge(existing_budget)
+      )
     end
 
     # The model offered to "set these as your budget" when one already existed.
     def existing_budget
       month = Date.current.beginning_of_month
       budget = family.budgets.where(start_date: month).where.not(budgeted_spending: nil)
-        .detect { |b| b.viewable_by?(user) }
-      return {} unless budget
+        .includes(budget_categories: :category).detect { |b| b.viewable_by?(user) }
+      return nil unless budget
 
-      { existing_budget: { month: month.strftime("%b %Y"), budgeted_spending: format_money(budget.budgeted_spending),
-                           note: "The user already has a budget for this month. Compare the suggestion with it; do not offer to create a new one." } }
+      lines = budget.budget_categories.each_with_object({}) do |bc, acc|
+        acc[bc.category.name] = bc.budgeted_spending.to_d if bc.category
+      end
+      { month: month.strftime("%b %Y"), budgeted_spending: format_money(budget.budgeted_spending),
+        note: "The user already has a budget for this month. Compare the suggestion with it (budgeted_now on each line); do not offer to create a new one.",
+        lines: lines }
     end
 end

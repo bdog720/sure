@@ -148,4 +148,10 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
 
     assert_includes instructions, "Do not end an answer with \"Would you like me to"
   end
+
+  test "instructions compare a suggested budget with the one the user has" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "If typical_month has existing_budget, say that the user already has a budget"
+  end
 end

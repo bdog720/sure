@@ -490,6 +490,7 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
   test "typical month gives a suggested budget per spending category with its total" do
     create_two_full_months
+    @user.family.budgets.delete_all
 
     typical = @fn.call(@params)[:typical_month]
 
@@ -562,6 +563,19 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_equal Date.current.strftime("%b %Y"), existing[:month]
     assert_equal "$400.00", existing[:budgeted_spending]
     assert_includes existing[:note], "already has a budget"
+  end
+
+  test "the existing budget comes before the suggestion, and each line has its budgeted amount" do
+    create_two_full_months
+    budget = Budget.find_or_bootstrap(@user.family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.update_columns(budgeted_spending: 400)
+    budget.budget_categories.find_by!(category: categories(:food_and_drink)).update_columns(budgeted_spending: 180)
+
+    typical = @fn.call(@params)[:typical_month]
+    line = typical[:suggested_budget].find { |row| row[:category] == "Food & Drink" }
+
+    assert_operator typical.keys.index(:existing_budget), :<, typical.keys.index(:suggested_budget)
+    assert_equal "$180.00", line[:budgeted_now]
   end
 
   test "typical month has no existing budget when the user has none" do
