@@ -315,7 +315,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
   # The words that name the payee: whole letter-only tokens of 3 or more letters,
   # without bank words. Bank exports add a new prefix and reference code to each
-  # row ("From Qp Little Gumnuts E - Dt.x1y2"), so whole names rarely repeat.
+  # row ("From Zz Wombat Playhouse E - Rf.x1y2"), so whole names rarely repeat.
   def self.payee_words(name)
     name.to_s.downcase.split(/[^a-z0-9]+/).select { |word| word.match?(/\A[a-z]{3,}\z/) && PAYEE_STOPWORDS.exclude?(word) }.to_set
   end

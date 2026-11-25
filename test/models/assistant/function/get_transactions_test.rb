@@ -407,13 +407,13 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
   test "earlier category matches bank names that differ only by prefix and reference code" do
     account = accounts(:depository)
     %w[9f3a2c 4b7d1e 8c2f6a].each_with_index do |code, i|
-      account.entries.create!(name: "From Synthetic Gumnuts Ear - #{code}", date: 30.days.ago.to_date - (i * 7).days, amount: 80,
+      account.entries.create!(name: "From Synthetic Wombat Playhouse Early - #{code}", date: 30.days.ago.to_date - (i * 7).days, amount: 80,
                               currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
     end
-    account.entries.create!(name: "From Qp Synthetic Gumnuts E - Dt.x1y2", date: 2.days.ago.to_date, amount: 80,
+    account.entries.create!(name: "From Zz Synthetic Wombat Playhouse E - Rf.x1y2", date: 2.days.ago.to_date, amount: 80,
                             currency: "USD", entryable: Transaction.new(kind: "standard"))
 
-    row = @function.call("search" => "Dt.x1y2")[:transactions].first
+    row = @function.call("search" => "Rf.x1y2")[:transactions].first
 
     assert_equal categories(:food_and_drink).name, row[:earlier_category][:name]
     assert_equal 3, row[:earlier_category][:times]
@@ -457,10 +457,10 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
 
   test "an uncategorised row with no clear history says it has none, so the model claims no history" do
     account = accounts(:depository)
-    account.entries.create!(name: "Online Purchase From Synthetic Pho*7781", date: 2.days.ago.to_date, amount: 64,
+    account.entries.create!(name: "Web Order Synthetic Ramen*5512", date: 2.days.ago.to_date, amount: 64,
                             currency: "USD", entryable: Transaction.new(kind: "standard"))
 
-    row = @function.call("search" => "Pho*7781")[:transactions].first
+    row = @function.call("search" => "Ramen*5512")[:transactions].first
 
     assert_equal Assistant::Function::GetTransactions::NO_EARLIER_CATEGORY, row[:earlier_category]
     assert_includes row[:earlier_category], "do not say"
