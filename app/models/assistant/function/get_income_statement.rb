@@ -107,6 +107,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       raw = buckets.map { |bucket| bucket_raw(bucket, account_ids) }
       result[:monthly_series] = raw.map { |bucket| format_bucket(bucket) }
       result[:monthly_summary] = monthly_summary(raw)
+      add_budget_lines(result[:monthly_summary], result[:typical_month])
     end
 
     result[:previous_period] = previous_period_comparison(period, account_ids) if params["compare_previous_period"]
@@ -292,7 +293,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       summary = {
         label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
         for_a_normal_month: "Not for a normal, typical or usual month: quote typical_month (mean_expenses, mean_income, mean_net, label) instead.",
-        for_a_budget: "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
+        for_a_budget: "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead (each by_category row has its monthly_budget_from_typical_month).",
         full_months: months,
         left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
         data_start_date: data_start_date
@@ -327,6 +328,16 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       end
 
       summary
+    end
+
+    # For a budget the model quoted by_category means over the range it asked
+    # for (17 months), not typical_month: put the budget line next to the row.
+    def add_budget_lines(summary, typical)
+      lines = Array(typical&.dig(:suggested_budget)).index_by { |row| row[:category] }
+      Array(summary[:by_category]).each do |row|
+        line = lines[row[:name]]
+        row[:monthly_budget_from_typical_month] = line[:monthly_budget] if line
+      end
     end
 
     def series_stats(months, values)

@@ -526,7 +526,7 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
   end
 
   test "monthly summary points a budget to the typical-month budget" do
-    assert_equal "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
+    assert_equal "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead (each by_category row has its monthly_budget_from_typical_month).",
       summary_for_synthetic_history[:for_a_budget]
   end
 
@@ -583,6 +583,17 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     @user.family.budgets.delete_all
 
     assert_not @fn.call(@params)[:typical_month].key?(:existing_budget)
+  end
+
+  test "each by_category row of a range summary carries its typical-month budget line" do
+    first_full = create_two_full_months
+    @user.family.budgets.delete_all
+
+    summary = @fn.call("start_date" => (first_full << 3).to_s, "end_date" => Date.current.to_s, "group_by" => "month")[:monthly_summary]
+    rows = summary[:by_category].index_by { |row| row[:name] }
+
+    assert_equal "$200.00", rows["Food & Drink"][:monthly_budget_from_typical_month]
+    assert_equal "$25.00", rows["Test"][:monthly_budget_from_typical_month]
   end
 
   private
