@@ -27,9 +27,8 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
           that neither list has, with a fixed amount or a monthly cadence
           (for example weekly childcare, a monthly power bill). They are not
           set up in Sure. Never call them confirmed.
-        - suggested_not_counted_in_reports: detected rows whose payments the
-          reports leave out (for example excluded loan interest). Not bills;
-          not in any total.
+        - left_out_detected_rows: how many detected rows are left out because
+          the reports do not count their payments. Do not list them.
         - everyday_spending_from_history: weekly or fortnightly payees with
           varying amounts (groceries, dining, fuel). These are not bills.
         - all_bills_monthly_total: confirmed + suggested + bills_from_history,
@@ -95,7 +94,11 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       # A detected row whose payments the reports leave out (excluded loan interest, for
       # example) is not a bill: the reports count that money another way.
       not_counted_ids = all_suggested.select { |rt| payments_not_counted_in_reports?(rt) }.map(&:id)
-      result[:suggested_not_counted_in_reports] = all_suggested.where(id: not_counted_ids).map { |rt| serialize(rt) }
+      # A count only: with names, the model listed them as payments.
+      result[:left_out_detected_rows] = {
+        count: not_counted_ids.size,
+        reason: "detected rows whose payments the reports leave out (for example excluded loan interest); not bills, not in any total"
+      }
       all_suggested = all_suggested.where.not(id: not_counted_ids)
       # Outflows are bills; a negative amount is expected income (a salary).
       suggested = all_suggested.where("recurring_transactions.amount > 0")

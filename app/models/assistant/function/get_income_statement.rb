@@ -20,10 +20,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           (calendar months, unlike get_budget which honors a custom month start).
           Each month has income, expenses, net and expenses_by_category, so
           one call answers "how much on <category> in each of the last months"
-        - A normal, typical or usual month: quote insights.typical_month and
+        - A normal, typical or usual month: quote typical_month and
           its label. It is always the last 12 full months, whatever range you
           ask for; do not use monthly_summary for this.
-        - A budget: quote insights.typical_month.suggested_budget (one line
+        - A budget: quote typical_month.suggested_budget (one line
           per spending category, with months_with_spend of of_months),
           suggested_budget_total and left_after_budget. Do not add the lines
           up yourself.
@@ -94,6 +94,11 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
 
     result = account_ids ? scoped_result(period, account_ids) : full_result(period)
     add_data_coverage(result, period)
+    # Near the top, so a small model reads it before the range figures.
+    unless account_ids
+      note = result.slice(:data_note)
+      result.replace(note.merge(typical_month: typical_month).merge(result.except(:data_note)))
+    end
 
     if buckets
       raw = buckets.map { |bucket| bucket_raw(bucket, account_ids) }
@@ -264,6 +269,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       months = full.map { |bucket| month_label(bucket[:period]) }
 
       summary = {
+        label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
         full_months: months,
         left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
         data_start_date: data_start_date
@@ -499,8 +505,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
 
       {
         net_income: format_money(net_income),
-        savings_rate: number_to_percentage(savings_rate),
-        typical_month: typical_month
+        savings_rate: number_to_percentage(savings_rate)
       }
     end
 

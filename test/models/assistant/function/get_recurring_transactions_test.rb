@@ -207,7 +207,9 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     result = @fn.call
 
     assert_not_includes result[:suggested_by_sure].map { |rt| rt[:name] }, "Synthetic interest charged"
-    assert_equal [ "Synthetic interest charged" ], result[:suggested_not_counted_in_reports].map { |rt| rt[:name] }
+    assert_not result.key?(:suggested_not_counted_in_reports), "no names: the model listed them as payments"
+    assert_equal 1, result[:left_out_detected_rows][:count]
+    assert_includes result[:left_out_detected_rows][:reason], "not bills"
     assert_nil result[:suggested_totals_by_currency]["USD"]
     assert_equal "$15.99", result[:all_bills_monthly_total]
   end
