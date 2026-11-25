@@ -375,6 +375,25 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert last_year[:data_note].start_with?("The earlier period (2019-01-01 to 2019-06-30) has data for 111 of 181 days")
   end
 
+  test "category changes against a period with missing data use the covered dates, so they add up to the total change" do
+    create_synthetic_history
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic early", date: Date.parse("2020-02-01"), amount: 500, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic later", date: Date.parse("2020-04-08"), amount: 30, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    last_year = @fn.call("start_date" => "2020-01-01", "end_date" => "2020-06-30",
+                         "compare_same_period_last_year" => true)[:same_period_last_year]
+    expected = [
+      { name: "Food & Drink", previous: "$219.00", current: "$30.00", change: "-$189.00" },
+      { name: "Test", previous: "$55.00", current: "$0.00", change: "-$55.00" }
+    ]
+
+    assert_equal expected, last_year[:covered_dates_comparison][:expense_category_changes]
+    assert_equal expected, last_year[:expense_category_changes], "no second set of changes over other windows"
+  end
+
   test "compare_previous_period lists category changes, largest first" do
     create_synthetic_history
 
@@ -453,8 +472,10 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     typical = @fn.call(@params)[:typical_month]
 
     assert_equal [
-      { category: "Food & Drink", monthly_budget: "$200.00", months_with_spend: 2, of_months: 2 },
-      { category: "Test", monthly_budget: "$25.00", months_with_spend: 1, of_months: 2 }
+      { category: "Food & Drink", monthly_budget: "$200.00", months_with_spend: 2, of_months: 2,
+        basis: "total over 2 months divided by 2 (spent in 2 of them)" },
+      { category: "Test", monthly_budget: "$25.00", months_with_spend: 1, of_months: 2,
+        basis: "total over 2 months divided by 2 (spent in 1 of them)" }
     ], typical[:suggested_budget]
     assert_equal "$225.00", typical[:suggested_budget_total]
     assert_equal "$775.00", typical[:left_after_budget]

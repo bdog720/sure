@@ -427,6 +427,11 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         income_change: change_stats(earlier_totals.income_money.amount, current_totals.income_money.amount),
         expenses_change: change_stats(earlier_totals.expense_money.amount, current_totals.expense_money.amount)
       }
+      # One set of category changes, over the covered dates, so the lines add up to the total change.
+      unless account_ids
+        covered[:expense_category_changes] = category_changes(earlier, current)
+        comparison[:expense_category_changes] = covered[:expense_category_changes]
+      end
       comparison.replace({ data_note: note, covered_dates_comparison: covered }.merge(comparison))
     end
 
@@ -544,7 +549,8 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         next unless mean.positive?
 
         { category: name, monthly_budget: format_money(mean), months_with_spend: values.count(&:positive?),
-          of_months: months.size, value: mean }
+          of_months: months.size, value: mean,
+          basis: "total over #{months.size} months divided by #{months.size} (spent in #{values.count(&:positive?)} of them)" }
       end.sort_by { |row| -row[:value] }
     end
 
