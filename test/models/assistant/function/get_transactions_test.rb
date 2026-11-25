@@ -386,4 +386,20 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert rows.none? { |r| r.key?(:earlier_category) }
     assert_includes Assistant::Function::GetTransactions.description, "earlier_category"
   end
+
+  test "earlier category ignores history in accounts the user cannot see" do
+    member = users(:family_member)
+    visible = member.accessible_accounts.visible.where.not(id: accounts(:investment).id).first
+    assert_not member.accessible_accounts.exists?(accounts(:investment).id)
+    2.times do |i|
+      accounts(:investment).entries.create!(name: "Synthetic private payee", date: 30.days.ago.to_date - i.days, amount: 50,
+                                            currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+    end
+    visible.entries.create!(name: "Synthetic private payee", date: 2.days.ago.to_date, amount: 50,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    row = Assistant::Function::GetTransactions.new(member).call("search" => "private payee")[:transactions].first
+
+    assert_nil row[:earlier_category]
+  end
 end

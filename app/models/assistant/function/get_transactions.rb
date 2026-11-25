@@ -317,7 +317,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
     names = open_rows.map { |txn| self.class.name_key(txn.entry.name) }.uniq
     merchant_ids = open_rows.filter_map(&:merchant_id).uniq
     history = family.transactions.joins(:entry, :category)
-      .where(entries: { date: (Date.current - EARLIER_CATEGORY_LOOKBACK).. })
+      .where(entries: { account_id: user.accessible_accounts.visible.select(:id), date: (Date.current - EARLIER_CATEGORY_LOOKBACK).. })
       .where("LOWER(TRIM(REGEXP_REPLACE(entries.name, '\\s+', ' ', 'g'))) IN (?) OR transactions.merchant_id IN (?)",
              names, merchant_ids.presence || [ nil ])
       .pluck("entries.name", "transactions.merchant_id", "categories.name")
