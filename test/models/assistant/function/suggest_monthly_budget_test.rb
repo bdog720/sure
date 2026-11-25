@@ -109,4 +109,15 @@ class Assistant::Function::SuggestMonthlyBudgetTest < ActiveSupport::TestCase
     assert_includes Assistant.function_classes, Assistant::Function::SuggestMonthlyBudget
     assert_includes Assistant::Function::SuggestMonthlyBudget.description, "based on their real spending"
   end
+
+  test "a line with refunds says how much a month they take off" do
+    create_two_full_months
+    add(@first_full + 20.days, -30, categories(:food_and_drink))
+
+    line = @fn.call[:lines].find { |row| row[:category] == "Food & Drink" }
+
+    assert_equal "$185.00", line[:monthly_budget]
+    assert_equal "$15.00", line[:refunds_taken_off]
+    assert_includes @fn.call[:how], "refunds"
+  end
 end

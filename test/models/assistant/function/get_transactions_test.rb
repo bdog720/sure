@@ -371,7 +371,7 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     row = @function.call("search" => "Gumtree")[:transactions].find { |r| r[:category].nil? }
 
     assert_equal({ name: categories(:food_and_drink).name, times: 3,
-                   from: "earlier transactions with the same name or merchant" }, row[:earlier_category])
+                   from: "earlier transactions from the same payee or merchant" }, row[:earlier_category])
   end
 
   test "a categorised row and an uncategorised row with no history get no earlier category" do
@@ -401,5 +401,35 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     row = Assistant::Function::GetTransactions.new(member).call("search" => "private payee")[:transactions].first
 
     assert_nil row[:earlier_category]
+  end
+
+  test "earlier category matches bank names that differ only by prefix and reference code" do
+    account = accounts(:depository)
+    %w[9f3a2c 4b7d1e 8c2f6a].each_with_index do |code, i|
+      account.entries.create!(name: "From Synthetic Gumnuts Ear - #{code}", date: 30.days.ago.to_date - (i * 7).days, amount: 80,
+                              currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+    end
+    account.entries.create!(name: "From Qp Synthetic Gumnuts E - Dt.x1y2", date: 2.days.ago.to_date, amount: 80,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    row = @function.call("search" => "Dt.x1y2")[:transactions].first
+
+    assert_equal categories(:food_and_drink).name, row[:earlier_category][:name]
+    assert_equal 3, row[:earlier_category][:times]
+  end
+
+  test "a result with rows in a pending transfer says so at the top" do
+    outflow = accounts(:depository).entries.create!(name: "Synthetic to spending", date: 3.days.ago.to_date, amount: 250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    inflow = accounts(:credit_card).entries.create!(name: "Synthetic from offset", date: 3.days.ago.to_date, amount: -250,
+                                                    currency: "USD", entryable: Transaction.new(kind: "standard"))
+    Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "pending")
+
+    result = @function.call("search" => "Synthetic")
+
+    assert_equal :pending_transfers, result.keys.first
+    assert_includes result[:pending_transfers], "2 rows"
+    assert_includes result[:pending_transfers], "Tell the user to confirm"
+    assert_not @function.call("search" => "no such row").key?(:pending_transfers)
   end
 end

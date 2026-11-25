@@ -624,6 +624,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       result[:existing_budget] = existing.except(:lines) if existing
       result[:lines] = lines.map { |row| row.except(:value) }
       result[:total] = format_money(total)
+      result[:how] = "Each line is its spending less refunds into the same category, so the total is lower than the report's expenses; refunds_taken_off shows the amount a month."
       result[:mean_income] = format_money(mean_income)
       result[:left_after_budget] = format_money(mean_income - total)
       if uncat_mean.positive?
@@ -655,9 +656,12 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         mean = (net.sum / months.size.to_d).round(2)
         next unless mean.positive?
 
-        { category: name, monthly_budget: format_money(mean), months_with_spend: spent.count(&:positive?),
-          of_months: months.size, value: mean,
-          basis: "total over #{months.size} months divided by #{months.size} (spent in #{spent.count(&:positive?)} of them)" }
+        refunds = (money_in.sum { |ins| ins.fetch(name, 0) } / months.size.to_d).round(2)
+        row = { category: name, monthly_budget: format_money(mean), months_with_spend: spent.count(&:positive?),
+                of_months: months.size, value: mean,
+                basis: "total over #{months.size} months divided by #{months.size} (spent in #{spent.count(&:positive?)} of them)" }
+        row[:refunds_taken_off] = format_money(refunds) if refunds.positive?
+        row
       end.sort_by { |row| -row[:value] }
     end
 

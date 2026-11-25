@@ -278,7 +278,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       row
     end
 
-    {
+    pending_transfer_note(normalized_transactions).merge(
       transactions: normalized_transactions,
       total_results: pagy.count,
       page: pagy.page,
@@ -286,7 +286,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       total_pages: pagy.pages,
       total_income: totals.income_money.format,
       total_expenses: totals.expense_money.format
-    }
+    )
   end
 
   # A matched transfer stays "pending" (kind standard, counted as spending) until the
@@ -303,9 +303,16 @@ class Assistant::Function::GetTransactions < Assistant::Function
   end
 
   EARLIER_CATEGORY_LOOKBACK = 1.year
+  EARLIER_CATEGORY_HISTORY_LIMIT = 5000
+  # Bank words that say how money moved, not who was paid.
+  PAYEE_STOPWORDS = %w[from to the and for payment transfer direct debit credit card purchase eftpos visa
+                       mastercard pos ref osko bpay online pty ltd aus int fee value date tap pay].to_set.freeze
 
-  def self.name_key(name)
-    name.to_s.squish.downcase
+  # The words that name the payee: whole letter-only tokens of 3 or more letters,
+  # without bank words. Bank exports add a new prefix and reference code to each
+  # row ("From Qp Little Gumnuts E - Dt.x1y2"), so whole names rarely repeat.
+  def self.payee_words(name)
+    name.to_s.downcase.split(/[^a-z0-9]+/).select { |word| word.match?(/\A[a-z]{3,}\z/) && PAYEE_STOPWORDS.exclude?(word) }.to_set
   end
 
   # The model guessed a category from the payee text alone, also for a payee
@@ -314,31 +321,35 @@ class Assistant::Function::GetTransactions < Assistant::Function
     open_rows = transactions.select { |txn| txn.category_id.nil? && !txn.transfer? }
     return {} if open_rows.empty?
 
-    names = open_rows.map { |txn| self.class.name_key(txn.entry.name) }.uniq
-    merchant_ids = open_rows.filter_map(&:merchant_id).uniq
     history = family.transactions.joins(:entry, :category)
       .where(entries: { account_id: user.accessible_accounts.visible.select(:id), date: (Date.current - EARLIER_CATEGORY_LOOKBACK).. })
-      .where("LOWER(TRIM(REGEXP_REPLACE(entries.name, '\\s+', ' ', 'g'))) IN (?) OR transactions.merchant_id IN (?)",
-             names, merchant_ids.presence || [ nil ])
+      .order("entries.date DESC").limit(EARLIER_CATEGORY_HISTORY_LIMIT)
       .pluck("entries.name", "transactions.merchant_id", "categories.name")
+      .map { |name, merchant, category| [ self.class.payee_words(name), merchant, category ] }
 
-    { by_name: tally_by(history) { |name, _merchant| self.class.name_key(name) },
-      by_merchant: tally_by(history) { |_name, merchant| merchant } }
-  end
-
-  def tally_by(history)
-    history.group_by { |name, merchant, _category| yield(name, merchant) }
-      .except(nil)
-      .transform_values { |rows| rows.map(&:last).tally.max_by { |_category, count| count } }
+    open_rows.each_with_object({}) do |txn, found|
+      words = self.class.payee_words(txn.entry.name)
+      needed = [ words.size, 2 ].min
+      matches = history.select do |history_words, merchant, _category|
+        (txn.merchant_id.present? && merchant == txn.merchant_id) || (needed.positive? && (words & history_words).size >= needed)
+      end
+      best = matches.map(&:last).tally.max_by { |_category, count| count }
+      found[txn.id] = best if best
+    end
   end
 
   def earlier_category_for(txn, earlier)
-    return {} if earlier.empty? || txn.category_id.present? || txn.transfer?
-
-    best = earlier[:by_name][self.class.name_key(txn.entry.name)] || earlier[:by_merchant][txn.merchant_id]
+    best = earlier[txn.id]
     return {} unless best
 
-    { earlier_category: { name: best.first, times: best.last, from: "earlier transactions with the same name or merchant" } }
+    { earlier_category: { name: best.first, times: best.last, from: "earlier transactions from the same payee or merchant" } }
+  end
+
+  def pending_transfer_note(rows)
+    count = rows.count { |row| row.key?(:pending_transfer) }
+    return {} if count.zero?
+
+    { pending_transfers: "#{count} rows are in transfers Sure matched that the user has not confirmed. Tell the user to confirm them in Sure; until then they count as spending." }
   end
 
   # The rule the income statement and budgets use (IncomeStatement::Totals):

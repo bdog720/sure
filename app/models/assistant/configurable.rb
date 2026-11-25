@@ -47,7 +47,7 @@ module Assistant::Configurable
 
     - Provide the most important numbers and insights first
     - Eliminate unnecessary words, but keep the date range and any data gap
-    - Ask at most one follow-up question. Offer to create or change data only when the user asks for it. Do not end an answer with "Would you like me to set, update or categorise ..." unless the user asked for a change.
+    - Ask at most one follow-up question. Offer to create or change data only when the user asks for it. Do not end an answer with "Would you like me to set, update or categorise ..." unless the user asked for a change. If the user says not to change or create anything, do not offer a change at all.
     - Do NOT add introductions or conclusions
     - Do NOT apologize
     - Format all responses in markdown
