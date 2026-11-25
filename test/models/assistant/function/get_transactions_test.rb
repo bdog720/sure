@@ -432,4 +432,17 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_includes result[:pending_transfers], "Tell the user to confirm"
     assert_not @function.call("search" => "no such row").key?(:pending_transfers)
   end
+
+  test "a page with uncategorised rows ends with a next step that does not offer to categorise" do
+    accounts(:depository).entries.create!(name: "Synthetic open row", date: 2.days.ago.to_date, amount: 12,
+                                          currency: "USD", entryable: Transaction.new(kind: "standard"))
+    accounts(:depository).entries.create!(name: "Synthetic done row", date: 2.days.ago.to_date, amount: 12,
+                                          currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+
+    result = @function.call("search" => "Synthetic open")
+
+    assert_equal :next_step, result.keys.last
+    assert_includes result[:next_step], "Do not offer to categorise"
+    assert_not @function.call("search" => "Synthetic done").key?(:next_step)
+  end
 end
