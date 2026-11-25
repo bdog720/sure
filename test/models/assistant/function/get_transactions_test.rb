@@ -325,5 +325,6 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
 
     assert_includes description, "counted_in_reports: true"
     assert_includes description, "sort_by: \"amount\""
+    assert_includes description, 'Largest expenses: { counted_in_reports: true, types: ["expense"], sort_by: "amount" }'
   end
 end

@@ -122,6 +122,27 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal "$130.00", result[:bills_from_history_monthly_total]
   end
 
+  test "suggested income is listed apart and stays out of the bills totals" do
+    account = @family.accounts.visible.first
+    @family.recurring_transactions.create!(
+      name: "Synthetic water bill", account: account, amount: 37, currency: "USD", expected_day_of_month: 9,
+      last_occurrence_date: 20.days.ago.to_date, next_expected_date: 10.days.from_now.to_date,
+      status: "suggested", occurrence_count: 3
+    )
+    @family.recurring_transactions.create!(
+      name: "Synthetic salary", account: account, amount: -900, currency: "USD", expected_day_of_month: 15,
+      last_occurrence_date: 10.days.ago.to_date, next_expected_date: 20.days.from_now.to_date,
+      status: "suggested", occurrence_count: 3, bill_type: "income"
+    )
+
+    result = @fn.call
+
+    assert_equal [ "Synthetic water bill" ], result[:suggested_by_sure].map { |rt| rt[:name] }
+    assert_equal [ "Synthetic salary" ], result[:suggested_income_by_sure].map { |rt| rt[:name] }
+    assert_equal "$37.00", result[:suggested_totals_by_currency]["USD"]
+    assert_equal "$52.99", result[:all_bills_monthly_total]
+  end
+
   test "an explicit active status still returns the suggested and history lists" do
     create_weekly_payments(name: "Synthetic swim school", amount: 30)
 

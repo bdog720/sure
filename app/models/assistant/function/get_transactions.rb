@@ -29,6 +29,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         rows excluded from reports and moves between the user's own accounts.
         Each row has counted_in_reports. For "largest" or "biggest" rows pass
         sort_by: "amount" (largest first), or you see only the latest rows.
+        Largest expenses: { counted_in_reports: true, types: ["expense"], sort_by: "amount" }
 
         Reading a row:
 

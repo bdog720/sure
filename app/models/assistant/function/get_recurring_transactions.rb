@@ -20,8 +20,9 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         transfers, which move money between the user's own accounts.
 
         The default call also gives:
-        - suggested_by_sure: patterns Sure detected that the user has not
+        - suggested_by_sure: bills Sure detected that the user has not
           confirmed. They are real bills; say they are unconfirmed.
+          suggested_income_by_sure holds detected income (not bills).
         - bills_from_history: payees paid 3 or more times in the last 90 days
           that neither list has, with a fixed amount or a monthly cadence
           (for example weekly childcare, a monthly power bill).
@@ -85,12 +86,16 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
 
     # The default (active) list only: "all", "inactive" or a date window asks for that list alone.
     if status == "active" && params["upcoming_within_days"].blank?
-      suggested = family.recurring_transactions.accessible_by(user).where(status: "suggested")
+      all_suggested = family.recurring_transactions.accessible_by(user).where(status: "suggested")
         .includes(:merchant, :account, :destination_account)
+      # Outflows are bills; a negative amount is expected income (a salary).
+      suggested = all_suggested.where("recurring_transactions.amount > 0")
+      suggested_income = all_suggested.where("recurring_transactions.amount < 0")
       result[:suggested_by_sure] = suggested.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
       result[:suggested_totals_by_currency] = sum_by_currency(suggested.where(destination_account_id: nil))
+      result[:suggested_income_by_sure] = suggested_income.order(next_expected_date: :asc).limit(MAX_RESULTS).map { |rt| serialize(rt) }
 
-      known = (rows + suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
+      known = (rows + all_suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
       history = repeat_payments_from_history(known_names: known)
       bills, everyday = history.partition { |p| p[:amount_pattern] == "fixed" || p[:cadence] == "monthly" }
       result[:bills_from_history] = bills.map { |p| p.except(:monthly_value) }
@@ -99,7 +104,8 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       result[:bills_from_history_monthly_total] = Money.new(history_bills, family.currency).format
 
       confirmed = family.recurring_transactions.accessible_by(user)
-        .where(status: "active", destination_account_id: nil, currency: family.currency).sum(:amount)
+        .where(status: "active", destination_account_id: nil, currency: family.currency)
+        .where("recurring_transactions.amount > 0").sum(:amount)
       unconfirmed = suggested.where(destination_account_id: nil, currency: family.currency).sum(:amount)
       result[:all_bills_monthly_total] = Money.new(confirmed + unconfirmed + history_bills, family.currency).format
     end
