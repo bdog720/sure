@@ -130,6 +130,26 @@ class Assistant::ResponderTest < ActiveSupport::TestCase
     assert tool_choices_seen[0..-2].all?(&:nil?)
   end
 
+  # A thinking model can return only its reasoning: no text and no tool call.
+  test "an empty response is asked for once more" do
+    empty = Provider::LlmConcept::ChatResponse.new(id: "1", model: "gpt-4.1", messages: [], function_requests: [])
+    text = Provider::LlmConcept::ChatResponse.new(
+      id: "2", model: "gpt-4.1",
+      messages: [ Provider::LlmConcept::ChatMessage.new(id: "2", output_text: "Here is what I found") ],
+      function_requests: []
+    )
+    @llm.expects(:chat_response).twice.returns(provider_success_response(empty), provider_success_response(text))
+
+    assert_nothing_raised { @responder.respond }
+  end
+
+  test "two empty responses in a row still raise" do
+    empty = Provider::LlmConcept::ChatResponse.new(id: "1", model: "gpt-4.1", messages: [], function_requests: [])
+    @llm.expects(:chat_response).twice.returns(provider_success_response(empty))
+
+    assert_raises(Assistant::Responder::EmptyResponseError) { @responder.respond }
+  end
+
   test "a model that never stops calling tools hits the cap and raises" do
     function_request = Provider::LlmConcept::ChatFunctionRequest.new(
       id: "1", call_id: "1", function_name: "echo", function_args: "{}"

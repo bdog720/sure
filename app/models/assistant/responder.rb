@@ -28,7 +28,7 @@ class Assistant::Responder
   end
 
   def respond(previous_response_id: nil)
-    response, response_has_text = request_response(previous_response_id: previous_response_id)
+    response, response_has_text = request_with_one_retry(previous_response_id: previous_response_id)
     any_response_has_text = response_has_text
     in_flight_function_results = []
     iteration = 0
@@ -58,7 +58,8 @@ class Assistant::Responder
       # defined, so dropping the tool list is not an option.
       final_round = iteration == max_tool_call_iterations
 
-      response, response_has_text = request_response(
+      response, response_has_text = request_with_one_retry(
+        retry_empty: !any_response_has_text,
         function_results: provider_preserves_response_context? ? function_results : in_flight_function_results.dup,
         previous_response_id: response.id,
         tool_choice: final_round ? :none : nil
@@ -73,6 +74,16 @@ class Assistant::Responder
 
   private
     attr_reader :message, :instructions, :function_tool_caller, :llm
+
+    # A thinking model can return only its reasoning: no text and no tool call.
+    # Ask once more before the turn fails with EmptyResponseError.
+    # Not when an earlier round already gave text: that text is the answer.
+    def request_with_one_retry(retry_empty: true, **args)
+      response, response_has_text = request_response(**args)
+      return [ response, response_has_text ] if !retry_empty || response_has_text || response.function_requests.any?
+
+      request_response(**args)
+    end
 
     def request_response(function_results: [], previous_response_id: nil, tool_choice: nil)
       response_has_text = false

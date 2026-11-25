@@ -335,7 +335,8 @@ class AssistantTest < ActiveSupport::TestCase
       function_requests: []
     )
 
-    expect_provider_rounds([ empty_response ])
+    # The responder asks once more after an empty response; both are empty here.
+    expect_provider_rounds([ empty_response ], [ empty_response ])
     pending = AssistantMessage.create!(chat: @chat, content: "", ai_model: @message.ai_model, status: :pending)
 
     @assistant.respond_to(@message, assistant_message: pending)
