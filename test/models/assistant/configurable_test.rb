@@ -123,6 +123,12 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
     assert_includes instructions, "A normal month or a budget comes from typical_month"
   end
 
+  test "instructions take a budget and its total from the tool" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "For a budget, quote typical_month.suggested_budget and its suggested_budget_total"
+  end
+
   test "instructions require the window behind every average and the data start" do
     instructions = Assistant.config_for(chats(:one))[:instructions]
 

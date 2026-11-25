@@ -291,6 +291,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
 
       summary = {
         label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
+        for_a_budget: "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
         full_months: months,
         left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
         data_start_date: data_start_date
@@ -433,6 +434,19 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         covered[:expense_category_changes] = category_changes(earlier, current)
         comparison[:expense_category_changes] = covered[:expense_category_changes]
       end
+      # The main figures are the covered ones; the model quoted the unmatched full-period
+      # totals first while they were the main keys.
+      full_current = income_statement.totals_for(period, account_ids: account_ids)
+      comparison[:unmatched_full_period] = comparison.slice(:start_date, :end_date, :income, :expenses, :net, :income_change, :expenses_change)
+        .merge(current_income: format_money(full_current.income_money.amount), current_expenses: format_money(full_current.expense_money.amount),
+               note: "Do not quote: the earlier period has no data before #{start}, so these totals are not comparable.")
+      comparison.merge!(
+        start_date: earlier.start_date, end_date: earlier.end_date,
+        income: covered[:earlier][:income], expenses: covered[:earlier][:expenses],
+        net: format_money(earlier_totals.income_money.amount - earlier_totals.expense_money.amount),
+        current_start_date: current.start_date, current_income: covered[:current][:income], current_expenses: covered[:current][:expenses],
+        income_change: covered[:income_change], expenses_change: covered[:expenses_change]
+      )
       comparison.replace({ data_note: note, covered_dates_comparison: covered }.merge(comparison))
     end
 

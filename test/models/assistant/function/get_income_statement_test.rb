@@ -348,7 +348,9 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
                       "compare_same_period_last_year" => true)
     last_year = result[:same_period_last_year]
 
-    assert_equal Date.parse("2019-01-01"), last_year[:start_date]
+    # The asked-for window is one year earlier; with data from 2019-03-12 only, the main
+    # figures cover the dates with data and the full window is kept apart.
+    assert_equal Date.parse("2019-01-01"), last_year[:unmatched_full_period][:start_date]
     assert_equal Date.parse("2019-06-30"), last_year[:end_date]
     assert_equal "$274.00", last_year[:expenses]
     assert_includes last_year[:data_note], "111 of 181 days"
@@ -373,6 +375,26 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_equal "$30.00", covered[:current][:expenses]
     assert_equal [ :data_note, :covered_dates_comparison ], last_year.keys.first(2)
     assert last_year[:data_note].start_with?("The earlier period (2019-01-01 to 2019-06-30) has data for 111 of 181 days")
+  end
+
+  test "against a period with missing data the main comparison figures are the covered-date ones" do
+    create_synthetic_history
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic early", date: Date.parse("2020-02-01"), amount: 500, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic later", date: Date.parse("2020-04-08"), amount: 30, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    last_year = @fn.call("start_date" => "2020-01-01", "end_date" => "2020-06-30",
+                         "compare_same_period_last_year" => true)[:same_period_last_year]
+
+    assert_equal Date.parse("2019-03-12"), last_year[:start_date]
+    assert_equal "$274.00", last_year[:expenses]
+    assert_equal last_year[:covered_dates_comparison][:expenses_change], last_year[:expenses_change]
+    assert_equal "$30.00", last_year[:current_expenses]
+    full = last_year[:unmatched_full_period]
+    assert_equal [ Date.parse("2019-01-01"), "$530.00" ], [ full[:start_date], full[:current_expenses] ]
+    assert_includes full[:note], "Do not quote"
   end
 
   test "category changes against a period with missing data use the covered dates, so they add up to the total change" do
@@ -499,6 +521,11 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
     assert_not result[:insights].key?(:typical_month)
     assert_equal :typical_month, (result.keys - [ :data_note ]).first
+  end
+
+  test "monthly summary points a budget to the typical-month budget" do
+    assert_equal "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
+      summary_for_synthetic_history[:for_a_budget]
   end
 
   test "monthly summary names its own window so it is not taken for the typical month" do
