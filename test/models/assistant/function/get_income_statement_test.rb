@@ -333,6 +333,18 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
     assert_equal Date.parse("2019-03-12"), result[:data_start_date]
     assert_includes result[:data_note], "2019-03-12"
+    assert_includes result[:data_note], "111 of 181 days"
+    assert_equal :data_note, result.keys.first, "the warning comes first so the model reads it"
+  end
+
+  test "monthly summary gives the change between the last two full months by category" do
+    latest = summary_for_synthetic_history[:latest_change]
+
+    assert_equal "2019-05", latest[:from]
+    assert_equal "2019-06", latest[:to]
+    assert_equal "-$115.00", latest[:expenses_change]
+    assert_equal({ name: "Food & Drink", previous: "$70.00", current: "$10.00", change: "-$60.00" },
+                 latest[:expense_category_changes].first)
   end
 
   test "insights give a typical month from recent full months, not all history" do

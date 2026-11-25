@@ -258,6 +258,19 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         summary[key] = series_stats(months, full.map { |bucket| bucket[key] })
       end
 
+      if full.size >= 2
+        before, after = full.last(2)
+        summary[:latest_change] = {
+          from: month_label(before[:period]),
+          to: month_label(after[:period]),
+          expenses_change: format_money(after[:expenses] - before[:expenses]),
+          income_change: format_money(after[:income] - before[:income])
+        }
+        unless after[:categories].nil?
+          summary[:latest_change][:expense_category_changes] = changes_between(before[:categories], after[:categories])
+        end
+      end
+
       unless full.first[:categories].nil?
         names = full.flat_map { |bucket| bucket[:categories].keys }.uniq
         summary[:by_category] = names.map do |name|
@@ -316,12 +329,15 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         .minimum(:date)
     end
 
+    # The note goes first in the hash, so a small model reads it before the figures.
     def add_data_coverage(result, period)
       start = data_start_date
-      result[:data_start_date] = start
       if start.present? && period.start_date < start
-        result[:data_note] = "No transactions before #{start}: this period has data from #{start} only."
+        covered = [ (period.end_date - start).to_i + 1, 0 ].max
+        note = "No transactions before #{start}: this period has data for #{covered} of #{period.days} days. "                "Say this before comparing it with a period that has full data."
+        result.replace({ data_note: note }.merge(result))
       end
+      result[:data_start_date] = start
     end
 
     def previous_period_comparison(period, account_ids)
@@ -356,9 +372,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     end
 
     def category_changes(previous, current)
-      before = top_level_expense_categories(previous)
-      after = top_level_expense_categories(current)
+      changes_between(top_level_expense_categories(previous), top_level_expense_categories(current))
+    end
 
+    def changes_between(before, after)
       (before.keys | after.keys).filter_map do |name|
         old_total = before.fetch(name, 0)
         new_total = after.fetch(name, 0)

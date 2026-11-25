@@ -183,6 +183,9 @@ class Assistant::Function::GetTransactions < Assistant::Function
   def call(params = {})
     search_params = params.except("order", "page", "page_size", "sort_by", "counted_in_reports")
     counted_only = ActiveModel::Type::Boolean.new.cast(params["counted_in_reports"])
+    # The types filter drops every transfer kind, loan repayments too, so in the
+    # reporting view it becomes a plain direction filter (see apply_direction).
+    direction_types = counted_only ? search_params.delete("types") : nil
     search_params["status"] = search_params.delete("statuses") if search_params.key?("statuses")
 
     # The categories filter now matches Category::UNCATEGORIZED_FILTER_VALUE, a stable
@@ -208,7 +211,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
       accessible_account_ids: accessible_account_ids
     )
     transactions_query = search.transactions_scope
-    transactions_query = self.class.counted_in_reports(transactions_query) if counted_only
+    if counted_only
+      transactions_query = self.class.counted_in_reports(transactions_query)
+      transactions_query = apply_direction(transactions_query, direction_types)
+    end
     pagy_query = ordered(transactions_query, params)
 
     # By default, we give a small page size to force the AI to use filters effectively and save on tokens
@@ -339,6 +345,13 @@ class Assistant::Function::GetTransactions < Assistant::Function
         income_money: Money.new(row[1], family.currency),
         expense_money: Money.new(row[0], family.currency)
       )
+    end
+
+    def apply_direction(query, types)
+      types = Array(types) & %w[income expense]
+      return query unless types.size == 1
+
+      types == [ "expense" ] ? query.where("entries.amount >= 0") : query.where("entries.amount < 0")
     end
 
     def ordered(query, params)

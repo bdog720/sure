@@ -289,6 +289,17 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_not_includes ids, rows[:own_move].entryable.id
   end
 
+  test "counted_in_reports with types expense still keeps loan repayments" do
+    rows = create_reporting_rows
+
+    result = @function.call("start_date" => "2019-06-10", "end_date" => "2019-06-10",
+                            "counted_in_reports" => true, "types" => [ "expense" ])
+    ids = result[:transactions].map { |t| t[:id] }
+
+    assert_includes ids, rows[:loan_payment].entryable.id
+    assert_includes ids, rows[:counted].entryable.id
+  end
+
   test "counted_in_reports totals include loan repayments" do
     create_reporting_rows
 

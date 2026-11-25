@@ -114,6 +114,22 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal "$130.00", result[:repeat_payments_monthly_total]
   end
 
+  test "repeat payments from history say whether the amount is fixed and total the fixed ones apart" do
+    create_weekly_payments(name: "Synthetic swim school", amount: 30)
+    account = accounts(:depository)
+    [ 41, 58, 47, 66, 52 ].each_with_index do |amount, i|
+      account.entries.create!(name: "Synthetic grocer", date: Date.current - 2.days - (i * 7).days, amount: amount,
+                              currency: "USD", entryable: Transaction.new(kind: "standard"))
+    end
+
+    result = @fn.call
+    rows = result[:repeat_payments_from_history].index_by { |r| r[:name] }
+
+    assert_equal "fixed", rows["Synthetic swim school"][:amount_pattern]
+    assert_equal "varies", rows["Synthetic grocer"][:amount_pattern]
+    assert_equal "$130.00", result[:repeat_payments_fixed_monthly_total]
+  end
+
   test "repeat payments from history leave out rows that reports do not count" do
     create_weekly_payments(name: "Synthetic excluded weekly", amount: 30, excluded: true)
 

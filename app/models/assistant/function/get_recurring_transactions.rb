@@ -25,6 +25,10 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         - repeat_payments_from_history: payees paid 3 or more times in the
           last 90 days (weekly, fortnightly or monthly) that neither list has,
           with a monthly_equivalent each and repeat_payments_monthly_total.
+          amount_pattern "fixed" (within 5%) marks a bill or subscription;
+          "varies" on a weekly payee is usually everyday spending (groceries,
+          dining, fuel), not a bill. repeat_payments_fixed_monthly_total sums
+          the fixed ones.
         For "what bills do we pay each month", use all three lists.
         Do not offer to create recurring items unless the user asks.
       INSTRUCTIONS
@@ -91,6 +95,8 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
       history = repeat_payments_from_history(known_names: known)
       result[:repeat_payments_from_history] = history.map { |p| p.except(:monthly_value) }
       result[:repeat_payments_monthly_total] = Money.new(history.sum { |p| p[:monthly_value].round(2) }, family.currency).format
+      fixed = history.select { |p| p[:amount_pattern] == "fixed" }
+      result[:repeat_payments_fixed_monthly_total] = Money.new(fixed.sum { |p| p[:monthly_value].round(2) }, family.currency).format
     end
 
     result
@@ -174,11 +180,14 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         cadence = CADENCES.find { |range, _, _| range.cover?(gap.round) }
         next unless cadence
 
-        typical = median(txns.map { |t| t.entry.amount })
+        amounts = txns.map { |t| t.entry.amount }
+        typical = median(amounts)
+        fixed = amounts.all? { |a| (a - typical).abs <= typical * 0.05 }
         monthly = typical * cadence[2]
         {
           name: txns.first.merchant&.name || txns.max_by { |t| t.entry.date }.entry.name,
           cadence: cadence[1],
+          amount_pattern: fixed ? "fixed" : "varies",
           occurrences: txns.size,
           typical_amount: Money.new(typical, family.currency).format,
           monthly_equivalent: Money.new(monthly.round(2), family.currency).format,
