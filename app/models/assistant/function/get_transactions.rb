@@ -31,7 +31,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
         sort_by: "amount" (largest first), or you see only the latest rows.
         Largest expenses: { counted_in_reports: true, types: ["expense"], sort_by: "amount" }
         A row with pending_transfer is one side of a transfer Sure matched;
-        the user confirms it. Do not suggest a category for it.
+        the user has not confirmed it. Tell the user to confirm it in Sure,
+        and do not suggest a category for it.
+        An uncategorised row with earlier_category: earlier transactions with
+        the same name or merchant have that category. Suggest it first.
 
         Reading a row:
 
@@ -235,6 +238,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
     totals = counted_only ? counted_totals(transactions_query) : search.totals
 
+    earlier = earlier_categories(paginated_transactions)
     normalized_transactions = paginated_transactions.map do |txn|
       entry = txn.entry
       row = {
@@ -254,7 +258,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         is_transfer: txn.transfer?,
         kind: txn.kind,
         counted_in_reports: self.class.counted_in_reports?(txn)
-      }.merge(pending_transfer_for(txn))
+      }.merge(pending_transfer_for(txn)).merge(earlier_category_for(txn, earlier))
 
       # Sparse by design: these are false on the large majority of rows, and a
       # `"pending": false` on every line of a 50-row page is pure token cost.
@@ -292,8 +296,49 @@ class Assistant::Function::GetTransactions < Assistant::Function
     return {} unless transfer&.status == "pending"
 
     other = transfer.outflow_transaction_id == txn.id ? transfer.inflow_transaction : transfer.outflow_transaction
-    { pending_transfer: { other_account: other.entry.account.name,
-                          hint: "Sure matched this as a transfer between the user's accounts; the user confirms it on the transaction. Do not suggest a category." } }
+    other_account = other.entry.account.name
+    { pending_transfer: { other_account: other_account,
+                          status: "suggested by Sure, not confirmed",
+                          hint: "Tell the user that Sure matched this with a transaction in #{other_account} as a transfer between their own accounts, and that they confirm it in Sure on the transaction. Until they confirm it, it counts as spending. Do not suggest a category." } }
+  end
+
+  EARLIER_CATEGORY_LOOKBACK = 1.year
+
+  def self.name_key(name)
+    name.to_s.squish.downcase
+  end
+
+  # The model guessed a category from the payee text alone, also for a payee
+  # the family has categorised many times before.
+  def earlier_categories(transactions)
+    open_rows = transactions.select { |txn| txn.category_id.nil? && !txn.transfer? }
+    return {} if open_rows.empty?
+
+    names = open_rows.map { |txn| self.class.name_key(txn.entry.name) }.uniq
+    merchant_ids = open_rows.filter_map(&:merchant_id).uniq
+    history = family.transactions.joins(:entry, :category)
+      .where(entries: { date: (Date.current - EARLIER_CATEGORY_LOOKBACK).. })
+      .where("LOWER(TRIM(REGEXP_REPLACE(entries.name, '\\s+', ' ', 'g'))) IN (?) OR transactions.merchant_id IN (?)",
+             names, merchant_ids.presence || [ nil ])
+      .pluck("entries.name", "transactions.merchant_id", "categories.name")
+
+    { by_name: tally_by(history) { |name, _merchant| self.class.name_key(name) },
+      by_merchant: tally_by(history) { |_name, merchant| merchant } }
+  end
+
+  def tally_by(history)
+    history.group_by { |name, merchant, _category| yield(name, merchant) }
+      .except(nil)
+      .transform_values { |rows| rows.map(&:last).tally.max_by { |_category, count| count } }
+  end
+
+  def earlier_category_for(txn, earlier)
+    return {} if earlier.empty? || txn.category_id.present? || txn.transfer?
+
+    best = earlier[:by_name][self.class.name_key(txn.entry.name)] || earlier[:by_merchant][txn.merchant_id]
+    return {} unless best
+
+    { earlier_category: { name: best.first, times: best.last, from: "earlier transactions with the same name or merchant" } }
   end
 
   # The rule the income statement and budgets use (IncomeStatement::Totals):

@@ -142,4 +142,10 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
     assert_includes instructions, "Offer to create or change data only when the user asks"
     assert_not_includes instructions, "Do NOT apologize or explain limitations"
   end
+
+  test "instructions name the write offer the model must not end with" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "Do not end an answer with \"Would you like me to"
+  end
 end

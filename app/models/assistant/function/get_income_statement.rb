@@ -605,6 +605,17 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         suggested_budget: budget.map { |row| row.except(:value) },
         suggested_budget_total: format_money(budget_total),
         left_after_budget: format_money(mean_income - budget_total)
-      }
+      }.merge(existing_budget)
+    end
+
+    # The model offered to "set these as your budget" when one already existed.
+    def existing_budget
+      month = Date.current.beginning_of_month
+      budget = family.budgets.where(start_date: month).where.not(budgeted_spending: nil)
+        .detect { |b| b.viewable_by?(user) }
+      return {} unless budget
+
+      { existing_budget: { month: month.strftime("%b %Y"), budgeted_spending: format_money(budget.budgeted_spending),
+                           note: "The user already has a budget for this month. Compare the suggestion with it; do not offer to create a new one." } }
     end
 end

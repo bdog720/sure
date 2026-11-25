@@ -352,8 +352,38 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     row = rows.find { |r| r[:name] == "Synthetic to spending" }
 
     assert_equal({ other_account: accounts(:credit_card).name,
-                   hint: "Sure matched this as a transfer between the user's accounts; the user confirms it on the transaction. Do not suggest a category." },
+                   status: "suggested by Sure, not confirmed",
+                   hint: "Tell the user that Sure matched this with a transaction in #{accounts(:credit_card).name} as a transfer between their own accounts, and that they confirm it in Sure on the transaction. Until they confirm it, it counts as spending. Do not suggest a category." },
                  row[:pending_transfer])
+    assert_nil row[:earlier_category]
     assert_includes Assistant::Function::GetTransactions.description, "pending_transfer"
+  end
+
+  test "an uncategorised row gets the category of earlier rows with the same name" do
+    account = accounts(:depository)
+    3.times do |i|
+      account.entries.create!(name: "Synthetic Gumtree Childcare", date: 40.days.ago.to_date - (i * 7).days, amount: 80,
+                              currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+    end
+    account.entries.create!(name: "SYNTHETIC GUMTREE CHILDCARE ", date: 2.days.ago.to_date, amount: 80,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    row = @function.call("search" => "Gumtree")[:transactions].find { |r| r[:category].nil? }
+
+    assert_equal({ name: categories(:food_and_drink).name, times: 3,
+                   from: "earlier transactions with the same name or merchant" }, row[:earlier_category])
+  end
+
+  test "a categorised row and an uncategorised row with no history get no earlier category" do
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic one-off stall", date: 2.days.ago.to_date, amount: 12,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+    account.entries.create!(name: "Synthetic known shop", date: 2.days.ago.to_date, amount: 12,
+                            currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+
+    rows = @function.call("search" => "Synthetic")[:transactions]
+
+    assert rows.none? { |r| r.key?(:earlier_category) }
+    assert_includes Assistant::Function::GetTransactions.description, "earlier_category"
   end
 end

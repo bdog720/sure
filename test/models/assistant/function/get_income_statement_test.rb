@@ -552,6 +552,25 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_includes description, "A budget: quote typical_month.suggested_budget"
   end
 
+  test "typical month names the budget the user already has for this month" do
+    create_two_full_months
+    budget = Budget.find_or_bootstrap(@user.family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.update_columns(budgeted_spending: 400)
+
+    existing = @fn.call(@params)[:typical_month][:existing_budget]
+
+    assert_equal Date.current.strftime("%b %Y"), existing[:month]
+    assert_equal "$400.00", existing[:budgeted_spending]
+    assert_includes existing[:note], "already has a budget"
+  end
+
+  test "typical month has no existing budget when the user has none" do
+    create_two_full_months
+    @user.family.budgets.delete_all
+
+    assert_not @fn.call(@params)[:typical_month].key?(:existing_budget)
+  end
+
   private
 
     def format_money(amount)
