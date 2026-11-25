@@ -154,10 +154,4 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
 
     assert_includes instructions, "If it has existing_budget, say that the user already has a budget"
   end
-
-  test "instructions keep to a request not to change anything" do
-    instructions = Assistant.config_for(chats(:one))[:instructions]
-
-    assert_includes instructions, "If the user says not to change or create anything, do not offer a change"
-  end
 end

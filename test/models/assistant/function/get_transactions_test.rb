@@ -370,7 +370,7 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
 
     row = @function.call("search" => "Gumtree")[:transactions].find { |r| r[:category].nil? }
 
-    assert_equal({ name: categories(:food_and_drink).name, times: 3,
+    assert_equal({ name: categories(:food_and_drink).name, times: 3, of: 3,
                    from: "earlier transactions from the same payee or merchant" }, row[:earlier_category])
   end
 
@@ -444,5 +444,26 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_equal :next_step, result.keys.last
     assert_includes result[:next_step], "Do not offer to categorise"
     assert_not @function.call("search" => "Synthetic done").key?(:next_step)
+  end
+
+  test "earlier category needs a clear majority of at least 3 earlier rows" do
+    account = accounts(:depository)
+    [ categories(:food_and_drink), categories(:one), categories(:food_and_drink), categories(:one) ].each_with_index do |category, i|
+      account.entries.create!(name: "Synthetic Corner Photo #{i}", date: 30.days.ago.to_date - i.days, amount: 20,
+                              currency: "USD", entryable: Transaction.new(kind: "standard", category: category))
+    end
+    account.entries.create!(name: "Synthetic Corner Photo new", date: 2.days.ago.to_date, amount: 20,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+    2.times do |i|
+      account.entries.create!(name: "Synthetic Rare Payee #{i}", date: 30.days.ago.to_date - i.days, amount: 20,
+                              currency: "USD", entryable: Transaction.new(kind: "standard", category: categories(:food_and_drink)))
+    end
+    account.entries.create!(name: "Synthetic Rare Payee new", date: 2.days.ago.to_date, amount: 20,
+                            currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    rows = @function.call("search" => "new")[:transactions].select { |r| r[:category].nil? }
+
+    assert_equal 2, rows.size
+    assert rows.none? { |r| r.key?(:earlier_category) }
   end
 end

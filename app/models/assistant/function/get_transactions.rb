@@ -312,6 +312,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
   EARLIER_CATEGORY_LOOKBACK = 1.year
   EARLIER_CATEGORY_HISTORY_LIMIT = 5000
+  EARLIER_CATEGORY_MIN_ROWS = 3
+  EARLIER_CATEGORY_MIN_SHARE = 0.7
   # Bank words that say how money moved, not who was paid.
   PAYEE_STOPWORDS = %w[from to the and for payment transfer direct debit credit card purchase eftpos visa
                        mastercard pos ref osko bpay online pty ltd aus int fee value date tap pay].to_set.freeze
@@ -342,7 +344,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
         (txn.merchant_id.present? && merchant == txn.merchant_id) || (needed.positive? && (words & history_words).size >= needed)
       end
       best = matches.map(&:last).tally.max_by { |_category, count| count }
-      found[txn.id] = best if best
+      # A weak or mixed match reached the user as "based on your history".
+      next unless best && best.last >= EARLIER_CATEGORY_MIN_ROWS && best.last >= matches.size * EARLIER_CATEGORY_MIN_SHARE
+
+      found[txn.id] = [ best.first, best.last, matches.size ]
     end
   end
 
@@ -350,7 +355,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
     best = earlier[txn.id]
     return {} unless best
 
-    { earlier_category: { name: best.first, times: best.last, from: "earlier transactions from the same payee or merchant" } }
+    name, times, of = best
+    { earlier_category: { name: name, times: times, of: of, from: "earlier transactions from the same payee or merchant" } }
   end
 
   def pending_transfer_note(rows)
