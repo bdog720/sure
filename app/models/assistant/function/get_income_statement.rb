@@ -31,6 +31,8 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           of whole calendar months compares with the same number of calendar
           months before it. expense_category_changes lists each category's
           change, largest first.
+        - This year vs last year: pass compare_same_period_last_year: true for
+          the same dates one year earlier (same_period_last_year).
         - data_start_date is the first transaction. When a period starts
           before it, data_note says so: tell the user.
         - Per account: pass account_ids from get_accounts (totals only; the
@@ -94,6 +96,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     end
 
     result[:previous_period] = previous_period_comparison(period, account_ids) if params["compare_previous_period"]
+    if params["compare_same_period_last_year"]
+      last_year = Period.custom(start_date: period.start_date.prev_year, end_date: period.end_date.prev_year)
+      result[:same_period_last_year] = comparison_with(last_year, period, account_ids)
+    end
 
     result
   rescue Date::Error
@@ -126,7 +132,11 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         },
         compare_previous_period: {
           type: "boolean",
-          description: "Adds totals for the equal-length period immediately before start_date, with deltas"
+          description: "Adds totals for the period immediately before start_date (the same number of calendar months for whole months), with deltas"
+        },
+        compare_same_period_last_year: {
+          type: "boolean",
+          description: "Adds totals for the same dates one year earlier, with deltas"
         }
       }
     )
@@ -341,7 +351,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     end
 
     def previous_period_comparison(period, account_ids)
-      previous = previous_period_for(period)
+      comparison_with(previous_period_for(period), period, account_ids)
+    end
+
+    def comparison_with(previous, period, account_ids)
       current_totals = income_statement.totals_for(period, account_ids: account_ids)
       previous_totals = income_statement.totals_for(previous, account_ids: account_ids)
 

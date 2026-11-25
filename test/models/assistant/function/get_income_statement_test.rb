@@ -316,6 +316,20 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_equal Date.parse("2019-05-31"), previous[:end_date]
   end
 
+  test "compare_same_period_last_year compares the same dates one year earlier, with a data note" do
+    create_synthetic_history
+
+    result = @fn.call("start_date" => "2020-01-01", "end_date" => "2020-06-30",
+                      "compare_same_period_last_year" => true)
+    last_year = result[:same_period_last_year]
+
+    assert_equal Date.parse("2019-01-01"), last_year[:start_date]
+    assert_equal Date.parse("2019-06-30"), last_year[:end_date]
+    assert_equal "$274.00", last_year[:expenses]
+    assert_includes last_year[:data_note], "111 of 181 days"
+    assert last_year.key?(:expense_category_changes)
+  end
+
   test "compare_previous_period lists category changes, largest first" do
     create_synthetic_history
 

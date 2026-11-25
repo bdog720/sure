@@ -19,17 +19,16 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         when no window is given). totals_by_currency sums active items excluding
         transfers, which move money between the user's own accounts.
 
-        Two more lists come with the default call:
-        - suggested_by_sure: patterns Sure detected but the user has not
-          confirmed. They are real repeat payments; say they are unconfirmed.
-        - repeat_payments_from_history: payees paid 3 or more times in the
-          last 90 days (weekly, fortnightly or monthly) that neither list has,
-          with a monthly_equivalent each and repeat_payments_monthly_total.
-          amount_pattern "fixed" (within 5%) marks a bill or subscription;
-          "varies" on a weekly payee is usually everyday spending (groceries,
-          dining, fuel), not a bill. repeat_payments_fixed_monthly_total sums
-          the fixed ones.
-        For "what bills do we pay each month", use all three lists.
+        The default call also gives:
+        - suggested_by_sure: patterns Sure detected that the user has not
+          confirmed. They are real bills; say they are unconfirmed.
+        - bills_from_history: payees paid 3 or more times in the last 90 days
+          that neither list has, with a fixed amount or a monthly cadence
+          (for example weekly childcare, a monthly power bill).
+        - everyday_spending_from_history: weekly or fortnightly payees with
+          varying amounts (groceries, dining, fuel). These are not bills.
+        - all_bills_monthly_total: confirmed + suggested + bills_from_history,
+          per month. Quote it for "what bills do we pay each month".
         Do not offer to create recurring items unless the user asks.
       INSTRUCTIONS
     end
@@ -93,10 +92,16 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
 
       known = (rows + suggested.to_a).flat_map { |rt| [ rt.name, rt.merchant&.name ] }.compact
       history = repeat_payments_from_history(known_names: known)
-      result[:repeat_payments_from_history] = history.map { |p| p.except(:monthly_value) }
-      result[:repeat_payments_monthly_total] = Money.new(history.sum { |p| p[:monthly_value].round(2) }, family.currency).format
-      fixed = history.select { |p| p[:amount_pattern] == "fixed" }
-      result[:repeat_payments_fixed_monthly_total] = Money.new(fixed.sum { |p| p[:monthly_value].round(2) }, family.currency).format
+      bills, everyday = history.partition { |p| p[:amount_pattern] == "fixed" || p[:cadence] == "monthly" }
+      result[:bills_from_history] = bills.map { |p| p.except(:monthly_value) }
+      result[:everyday_spending_from_history] = everyday.map { |p| p.except(:monthly_value) }
+      history_bills = bills.sum { |p| p[:monthly_value].round(2) }
+      result[:bills_from_history_monthly_total] = Money.new(history_bills, family.currency).format
+
+      confirmed = family.recurring_transactions.accessible_by(user)
+        .where(status: "active", destination_account_id: nil, currency: family.currency).sum(:amount)
+      unconfirmed = suggested.where(destination_account_id: nil, currency: family.currency).sum(:amount)
+      result[:all_bills_monthly_total] = Money.new(confirmed + unconfirmed + history_bills, family.currency).format
     end
 
     result
