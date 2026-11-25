@@ -378,6 +378,61 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_not @fn.call(@params)[:insights].key?(:avg_monthly_expenses)
   end
 
+  def create_two_full_months
+    account = accounts(:depository)
+    first_full = Date.current.beginning_of_month - 2.months
+    account.entries.create!(name: "Synthetic grocer", date: first_full, amount: 300, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic grocer", date: first_full + 1.month + 4.days, amount: 100, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic gadget", date: first_full + 1.month + 6.days, amount: 50, currency: "USD",
+                            entryable: Transaction.new(category: categories(:one)))
+    account.entries.create!(name: "Synthetic salary", date: first_full + 10.days, amount: -1000, currency: "USD",
+                            entryable: Transaction.new(category: categories(:income)))
+    account.entries.create!(name: "Synthetic salary", date: first_full + 1.month + 10.days, amount: -1000, currency: "USD",
+                            entryable: Transaction.new(category: categories(:income)))
+    first_full
+  end
+
+  test "typical month names its window in words the model can quote" do
+    first_full = create_two_full_months
+
+    typical = @fn.call(@params)[:insights][:typical_month]
+
+    assert_equal "mean of the 2 full months #{first_full.strftime('%b %Y')} to #{(first_full + 1.month).strftime('%b %Y')}", typical[:label]
+  end
+
+  test "typical month gives a suggested budget per spending category with its total" do
+    create_two_full_months
+
+    typical = @fn.call(@params)[:insights][:typical_month]
+
+    assert_equal [
+      { category: "Food & Drink", monthly_budget: "$200.00", months_with_spend: 2, of_months: 2 },
+      { category: "Test", monthly_budget: "$25.00", months_with_spend: 1, of_months: 2 }
+    ], typical[:suggested_budget]
+    assert_equal "$225.00", typical[:suggested_budget_total]
+    assert_equal "$775.00", typical[:left_after_budget]
+  end
+
+  test "a category with only refunds is not a budget line" do
+    first_full = create_two_full_months
+    accounts(:depository).entries.create!(name: "Synthetic refund", date: first_full + 12.days, amount: -40, currency: "USD",
+                                          entryable: Transaction.new(category: categories(:subcategory)))
+
+    names = @fn.call(@params)[:insights][:typical_month][:suggested_budget].map { |row| row[:category] }
+
+    assert_not_includes names, "Restaurants"
+    assert_not_includes names, "Income"
+  end
+
+  test "description sends a normal month and a budget to typical_month" do
+    description = Assistant::Function::GetIncomeStatement.description
+
+    assert_includes description, "A normal, typical or usual month: quote insights.typical_month"
+    assert_includes description, "A budget: quote insights.typical_month.suggested_budget"
+  end
+
   private
 
     def format_money(amount)

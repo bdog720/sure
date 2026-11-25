@@ -20,13 +20,19 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
           (calendar months, unlike get_budget which honors a custom month start).
           Each month has income, expenses, net and expenses_by_category, so
           one call answers "how much on <category> in each of the last months"
-        - Averages, a normal month, highest or lowest month, budget ideas:
+        - A normal, typical or usual month: quote insights.typical_month and
+          its label. It is always the last 12 full months, whatever range you
+          ask for; do not use monthly_summary for this.
+        - A budget: quote insights.typical_month.suggested_budget (one line
+          per spending category, with months_with_spend of of_months),
+          suggested_budget_total and left_after_budget. Do not add the lines
+          up yourself.
+        - Averages, highest or lowest month for a range the user names:
           group_by: "month" also returns monthly_summary, computed over full
           months only (part months and months before the first transaction are
           left out and named). It has mean, median, highest and lowest month
           for income, expenses and net, and per category (months with no spend
-          count as zero). Quote these figures; do not compute your own. For a
-          budget, ask for the last 12 full months.
+          count as zero). Quote these figures; do not compute your own.
         - Versus the prior period: pass compare_previous_period: true. A range
           of whole calendar months compares with the same number of calendar
           months before it. expense_category_changes lists each category's
@@ -465,6 +471,20 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     # A normal month: the last 12 full calendar months before this one, from
     # the first full month of data. The all-history family stats mixed part
     # months and different windows for income and spending.
+    # One line per top-level spending category: its mean over the window (months
+    # with no spend count as zero). Categories that net to a refund are not lines.
+    def suggested_budget(months)
+      names = months.flat_map { |m| m[:categories].keys }.uniq
+      names.filter_map do |name|
+        values = months.map { |m| m[:categories].fetch(name, 0) }
+        mean = (values.sum / months.size.to_d).round(2)
+        next unless mean.positive?
+
+        { category: name, monthly_budget: format_money(mean), months_with_spend: values.count(&:positive?),
+          of_months: months.size, value: mean }
+      end.sort_by { |row| -row[:value] }
+    end
+
     def typical_month
       window_end = Date.current.beginning_of_month - 1.day
       start = data_start_date
@@ -477,20 +497,28 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       months = []
       cursor = window_start
       while cursor <= window_end
-        months << income_statement.totals_for(Period.custom(start_date: cursor, end_date: cursor.end_of_month))
+        months << bucket_raw(Period.custom(start_date: cursor, end_date: cursor.end_of_month), nil)
         cursor = cursor.next_month
       end
-      incomes = months.map { |t| t.income_money.amount }
-      expenses = months.map { |t| t.expense_money.amount }
+      incomes = months.map { |m| m[:income] }
+      expenses = months.map { |m| m[:expenses] }
+      count = months.size.to_d
+      mean_income = (incomes.sum / count).round(2)
+      budget = suggested_budget(months)
+      budget_total = budget.sum { |row| row[:value] }
 
       {
+        label: "mean of the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}",
         window_start: window_start,
         window_end: window_end,
         full_months: months.size,
-        mean_income: format_money((incomes.sum / months.size.to_d).round(2)),
+        mean_income: format_money(mean_income),
         median_income: format_money(median(incomes)),
-        mean_expenses: format_money((expenses.sum / months.size.to_d).round(2)),
-        median_expenses: format_money(median(expenses))
+        mean_expenses: format_money((expenses.sum / count).round(2)),
+        median_expenses: format_money(median(expenses)),
+        suggested_budget: budget.map { |row| row.except(:value) },
+        suggested_budget_total: format_money(budget_total),
+        left_after_budget: format_money(mean_income - budget_total)
       }
     end
 end
