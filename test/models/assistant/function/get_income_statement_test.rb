@@ -488,34 +488,6 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert_equal "mean of the 2 full months #{first_full.strftime('%b %Y')} to #{(first_full + 1.month).strftime('%b %Y')}", typical[:label]
   end
 
-  test "typical month gives a suggested budget per spending category with its total" do
-    create_two_full_months
-    @user.family.budgets.delete_all
-
-    typical = @fn.call(@params)[:typical_month]
-
-    assert_equal [
-      { category: "Food & Drink", monthly_budget: "$200.00", months_with_spend: 2, of_months: 2,
-        basis: "total over 2 months divided by 2 (spent in 2 of them)" },
-      { category: "Test", monthly_budget: "$25.00", months_with_spend: 1, of_months: 2,
-        basis: "total over 2 months divided by 2 (spent in 1 of them)" }
-    ], typical[:suggested_budget]
-    assert_equal "$225.00", typical[:suggested_budget_total]
-    assert_equal "$775.00", typical[:left_after_budget]
-    assert_equal "$775.00", typical[:mean_net]
-  end
-
-  test "a category with only refunds is not a budget line" do
-    first_full = create_two_full_months
-    accounts(:depository).entries.create!(name: "Synthetic refund", date: first_full + 12.days, amount: -40, currency: "USD",
-                                          entryable: Transaction.new(category: categories(:subcategory)))
-
-    names = @fn.call(@params)[:typical_month][:suggested_budget].map { |row| row[:category] }
-
-    assert_not_includes names, "Restaurants"
-    assert_not_includes names, "Income"
-  end
-
   test "typical month is a top-level key right after any data note, not inside insights" do
     create_two_full_months
 
@@ -523,11 +495,6 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
     assert_not result[:insights].key?(:typical_month)
     assert_equal :typical_month, (result.keys - [ :data_note ]).first
-  end
-
-  test "monthly summary points a budget to the typical-month budget" do
-    assert_equal "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
-      summary_for_synthetic_history[:for_a_budget]
   end
 
   test "monthly summary points a normal month to typical_month" do
@@ -550,39 +517,19 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     description = Assistant::Function::GetIncomeStatement.description
 
     assert_includes description, "A normal, typical or usual month: quote typical_month"
-    assert_includes description, "A budget: quote typical_month.suggested_budget"
+    assert_includes description, "A budget: call suggest_monthly_budget"
   end
 
-  test "typical month names the budget the user already has for this month" do
+  test "typical month has no budget lines: a budget comes from its own tool" do
     create_two_full_months
-    budget = Budget.find_or_bootstrap(@user.family, start_date: Date.current.beginning_of_month, user: @user)
-    budget.update_columns(budgeted_spending: 400)
 
-    existing = @fn.call(@params)[:typical_month][:existing_budget]
+    result = @fn.call(@params)
 
-    assert_equal Date.current.strftime("%b %Y"), existing[:month]
-    assert_equal "$400.00", existing[:budgeted_spending]
-    assert_includes existing[:note], "already has a budget"
-  end
-
-  test "the existing budget comes before the suggestion, and each line has its budgeted amount" do
-    create_two_full_months
-    budget = Budget.find_or_bootstrap(@user.family, start_date: Date.current.beginning_of_month, user: @user)
-    budget.update_columns(budgeted_spending: 400)
-    budget.budget_categories.find_by!(category: categories(:food_and_drink)).update_columns(budgeted_spending: 180)
-
-    typical = @fn.call(@params)[:typical_month]
-    line = typical[:suggested_budget].find { |row| row[:category] == "Food & Drink" }
-
-    assert_operator typical.keys.index(:existing_budget), :<, typical.keys.index(:suggested_budget)
-    assert_equal "$180.00", line[:budgeted_now]
-  end
-
-  test "typical month has no existing budget when the user has none" do
-    create_two_full_months
-    @user.family.budgets.delete_all
-
-    assert_not @fn.call(@params)[:typical_month].key?(:existing_budget)
+    %i[suggested_budget suggested_budget_total left_after_budget existing_budget].each do |key|
+      assert_not result[:typical_month].key?(key), key
+    end
+    assert_equal "Not for a budget: call suggest_monthly_budget instead.",
+      @fn.call("start_date" => "2019-03-01", "end_date" => "2019-07-15", "group_by" => "month")[:monthly_summary][:for_a_budget]
   end
 
   private

@@ -120,13 +120,13 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
     instructions = Assistant.config_for(chats(:one))[:instructions]
 
     assert_includes instructions, "Quote each figure with the label of the block it comes from"
-    assert_includes instructions, "A normal month or a budget comes from typical_month"
+    assert_includes instructions, "A normal month comes from typical_month; a budget comes from suggest_monthly_budget"
   end
 
   test "instructions take a budget and its total from the tool" do
     instructions = Assistant.config_for(chats(:one))[:instructions]
 
-    assert_includes instructions, "For a budget, quote typical_month.suggested_budget and its suggested_budget_total"
+    assert_includes instructions, "For a budget suggestion, call suggest_monthly_budget"
   end
 
   test "instructions require the window behind every average and the data start" do
@@ -152,6 +152,6 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
   test "instructions compare a suggested budget with the one the user has" do
     instructions = Assistant.config_for(chats(:one))[:instructions]
 
-    assert_includes instructions, "If typical_month has existing_budget, say that the user already has a budget"
+    assert_includes instructions, "If it has existing_budget, say that the user already has a budget"
   end
 end

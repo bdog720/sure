@@ -25,10 +25,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         - A normal, typical or usual month: quote typical_month and
           its label. It is always the last 12 full months, whatever range you
           ask for; do not use monthly_summary for this.
-        - A budget: quote typical_month.suggested_budget (one line
-          per spending category, with months_with_spend of of_months),
-          suggested_budget_total and left_after_budget. Do not add the lines
-          up yourself.
+        - A budget: call suggest_monthly_budget. This tool has no budget lines.
         - Averages, highest or lowest month for a range the user names:
           group_by: "month" also returns monthly_summary, computed over full
           months only (part months and months before the first transaction are
@@ -292,7 +289,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       summary = {
         label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
         for_a_normal_month: "Not for a normal, typical or usual month: quote typical_month (mean_expenses, mean_income, mean_net, label) instead.",
-        for_a_budget: "Not for a budget: quote typical_month.suggested_budget and suggested_budget_total instead.",
+        for_a_budget: "Not for a budget: call suggest_monthly_budget instead.",
         full_months: months,
         left_out_months: left_out.map { |bucket| { month: month_label(bucket[:period]), reason: left_out_reason(bucket[:period]) } },
         data_start_date: data_start_date
@@ -557,20 +554,10 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
     # months and different windows for income and spending.
     # One line per top-level spending category: its mean over the window (months
     # with no spend count as zero). Categories that net to a refund are not lines.
-    def suggested_budget(months)
-      names = months.flat_map { |m| m[:categories].keys }.uniq
-      names.filter_map do |name|
-        values = months.map { |m| m[:categories].fetch(name, 0) }
-        mean = (values.sum / months.size.to_d).round(2)
-        next unless mean.positive?
-
-        { category: name, monthly_budget: format_money(mean), months_with_spend: values.count(&:positive?),
-          of_months: months.size, value: mean,
-          basis: "total over #{months.size} months divided by #{months.size} (spent in #{values.count(&:positive?)} of them)" }
-      end.sort_by { |row| -row[:value] }
-    end
-
-    def typical_month
+    # The full calendar months behind a normal month: the last 12 before this one,
+    # from the first full month of data. Returns [months, window_start, window_end]
+    # or a hash to return when there is no full month.
+    def typical_window
       window_end = Date.current.beginning_of_month - 1.day
       start = data_start_date
       return { full_months: 0 } if start.nil?
@@ -585,19 +572,25 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         months << bucket_raw(Period.custom(start_date: cursor, end_date: cursor.end_of_month), nil)
         cursor = cursor.next_month
       end
+      [ months, window_start, window_end ]
+    end
+
+    def window_label(months, window_start, window_end)
+      "mean of the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}"
+    end
+
+    def typical_month
+      window = typical_window
+      return window if window.is_a?(Hash)
+
+      months, window_start, window_end = window
       incomes = months.map { |m| m[:income] }
       expenses = months.map { |m| m[:expenses] }
       count = months.size.to_d
       mean_income = (incomes.sum / count).round(2)
-      budget = suggested_budget(months)
-      budget_total = budget.sum { |row| row[:value] }
-      existing = existing_budget
-      if existing
-        budget.each { |row| row[:budgeted_now] = format_money(existing.fetch(:lines).fetch(row[:category], 0)) }
-      end
 
       {
-        label: "mean of the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}",
+        label: window_label(months, window_start, window_end),
         window_start: window_start,
         window_end: window_end,
         full_months: months.size,
@@ -606,11 +599,66 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         mean_expenses: format_money((expenses.sum / count).round(2)),
         median_expenses: format_money(median(expenses)),
         mean_net: format_money(mean_income - (expenses.sum / count).round(2))
-      }.merge(existing ? { existing_budget: existing.except(:lines) } : {}).merge(
-        suggested_budget: budget.map { |row| row.except(:value) },
-        suggested_budget_total: format_money(budget_total),
-        left_after_budget: format_money(mean_income - budget_total)
-      )
+      }
+    end
+
+  public
+
+    # Used by suggest_monthly_budget: the model picked its own window for a
+    # budget when the lines sat inside a result with a date range.
+    def budget_suggestion
+      window = typical_window
+      return window.merge(next_step: BUDGET_NEXT_STEP) if window.is_a?(Hash)
+
+      months, window_start, window_end = window
+      money_in = months.map { |m| income_by_top_level_category(m[:period]) }
+      uncategorized = Category.uncategorized_name
+      lines = budget_lines(months, money_in, skip: uncategorized)
+      total = lines.sum { |row| row[:value] }
+      mean_income = (months.sum { |m| m[:income] } / months.size.to_d).round(2)
+      existing = existing_budget
+      lines.each { |row| row[:budgeted_now] = format_money(existing[:lines].fetch(row[:category], 0)) } if existing
+      uncat_mean = (months.sum { |m| m[:categories].fetch(uncategorized, 0) } / months.size.to_d).round(2)
+
+      result = { label: window_label(months, window_start, window_end) }
+      result[:existing_budget] = existing.except(:lines) if existing
+      result[:lines] = lines.map { |row| row.except(:value) }
+      result[:total] = format_money(total)
+      result[:mean_income] = format_money(mean_income)
+      result[:left_after_budget] = format_money(mean_income - total)
+      if uncat_mean.positive?
+        result[:uncategorized] = { monthly: format_money(uncat_mean),
+                                   note: "Spending with no category, not in the total. The user categorises it to budget it." }
+      end
+      result[:next_step] = BUDGET_NEXT_STEP
+      result
+    end
+
+  private
+
+    BUDGET_NEXT_STEP = "Show this suggestion and its label only. Do not offer to set, apply or create a budget; the user changes budgets in Sure."
+
+    def income_by_top_level_category(period)
+      income_statement.income_totals(period: period).category_totals
+        .reject { |ct| ct.total.zero? || ct.category.subcategory? }
+        .to_h { |ct| [ ct.category.name, ct.total ] }
+    end
+
+    # One line per top-level spending category: its mean net spend over the window
+    # (money back into the same category is taken off, so a pay-back category nets
+    # to zero; months with no spend count as zero). Non-positive means are not lines.
+    def budget_lines(months, money_in, skip:)
+      names = months.flat_map { |m| m[:categories].keys }.uniq - [ skip ]
+      names.filter_map do |name|
+        spent = months.map { |m| m[:categories].fetch(name, 0) }
+        net = spent.zip(money_in).map { |out, ins| out - ins.fetch(name, 0) }
+        mean = (net.sum / months.size.to_d).round(2)
+        next unless mean.positive?
+
+        { category: name, monthly_budget: format_money(mean), months_with_spend: spent.count(&:positive?),
+          of_months: months.size, value: mean,
+          basis: "total over #{months.size} months divided by #{months.size} (spent in #{spent.count(&:positive?)} of them)" }
+      end.sort_by { |row| -row[:value] }
     end
 
     # The model offered to "set these as your budget" when one already existed.
@@ -624,7 +672,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         acc[bc.category.name] = bc.budgeted_spending.to_d if bc.category
       end
       { month: month.strftime("%b %Y"), budgeted_spending: format_money(budget.budgeted_spending),
-        note: "The user already has a budget for this month. Compare the suggestion with it (budgeted_now on each line); do not offer to create a new one.",
+        note: "The user already has a budget for this month. Compare the suggestion with it (budgeted_now on each line).",
         lines: lines }
     end
 end
