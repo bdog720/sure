@@ -330,6 +330,26 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
     assert last_year.key?(:expense_category_changes)
   end
 
+  test "a last-year period with missing data also compares only the dates that have data on both sides" do
+    create_synthetic_history
+    account = accounts(:depository)
+    account.entries.create!(name: "Synthetic early", date: Date.parse("2020-02-01"), amount: 500, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+    account.entries.create!(name: "Synthetic later", date: Date.parse("2020-04-08"), amount: 30, currency: "USD",
+                            entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    last_year = @fn.call("start_date" => "2020-01-01", "end_date" => "2020-06-30",
+                         "compare_same_period_last_year" => true)[:same_period_last_year]
+    covered = last_year[:covered_dates_comparison]
+
+    assert_equal [ Date.parse("2019-03-12"), Date.parse("2019-06-30") ], covered[:earlier].values_at(:start_date, :end_date)
+    assert_equal [ Date.parse("2020-03-12"), Date.parse("2020-06-30") ], covered[:current].values_at(:start_date, :end_date)
+    assert_equal "$274.00", covered[:earlier][:expenses]
+    assert_equal "$30.00", covered[:current][:expenses]
+    assert_equal [ :data_note, :covered_dates_comparison ], last_year.keys.first(2)
+    assert last_year[:data_note].start_with?("The earlier period (2019-01-01 to 2019-06-30) has data for 111 of 181 days")
+  end
+
   test "compare_previous_period lists category changes, largest first" do
     create_synthetic_history
 

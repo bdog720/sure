@@ -374,8 +374,46 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
         expenses_change: change_stats(previous_totals.expense_money.amount, current_totals.expense_money.amount)
       }
       comparison[:expense_category_changes] = category_changes(previous, period) unless account_ids
-      add_data_coverage(comparison, previous)
+      add_earlier_period_coverage(comparison, previous, period, account_ids)
       comparison
+    end
+
+    # When the earlier period starts before the first transaction, its totals are
+    # low because data is missing. Compare only the dates with data on both sides,
+    # and put that first so the model leads with it.
+    def add_earlier_period_coverage(comparison, previous, period, account_ids)
+      start = data_start_date
+      comparison[:data_start_date] = start
+      return unless start.present? && previous.start_date < start && start <= previous.end_date
+
+      covered_days = (previous.end_date - start).to_i + 1
+      earlier = Period.custom(start_date: start, end_date: previous.end_date)
+      current = Period.custom(start_date: same_point_in(period, previous, start), end_date: period.end_date)
+      earlier_totals = income_statement.totals_for(earlier, account_ids: account_ids)
+      current_totals = income_statement.totals_for(current, account_ids: account_ids)
+
+      note = "The earlier period (#{previous.start_date} to #{previous.end_date}) has data for #{covered_days} of #{previous.days} days: "              "no transactions before #{start}. Lead with covered_dates_comparison, which compares only the dates that have data in both periods."
+      covered = {
+        earlier: { start_date: earlier.start_date, end_date: earlier.end_date,
+                   income: format_money(earlier_totals.income_money.amount), expenses: format_money(earlier_totals.expense_money.amount) },
+        current: { start_date: current.start_date, end_date: current.end_date,
+                   income: format_money(current_totals.income_money.amount), expenses: format_money(current_totals.expense_money.amount) },
+        income_change: change_stats(earlier_totals.income_money.amount, current_totals.income_money.amount),
+        expenses_change: change_stats(earlier_totals.expense_money.amount, current_totals.expense_money.amount)
+      }
+      comparison.replace({ data_note: note, covered_dates_comparison: covered }.merge(comparison))
+    end
+
+    # The date in the current period that matches `date` in the earlier one: by
+    # calendar months when both start on the same day of the month (last year,
+    # whole months), else by days.
+    def same_point_in(period, previous, date)
+      if period.start_date.day == previous.start_date.day
+        months = (period.start_date.year * 12 + period.start_date.month) - (previous.start_date.year * 12 + previous.start_date.month)
+        date >> months
+      else
+        date + (period.start_date - previous.start_date).to_i.days
+      end
     end
 
     # Whole calendar months compare with the same number of months before;
