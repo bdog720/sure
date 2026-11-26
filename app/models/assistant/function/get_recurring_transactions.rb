@@ -28,7 +28,9 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         - bills_from_history: payees paid 3 or more times in the last 90 days
           that neither list has, with a fixed amount or a monthly cadence
           (for example weekly childcare, a monthly power bill). They are not
-          set up in Sure. Never call them confirmed.
+          set up in Sure. Never call them confirmed. Each has last_date and an
+          estimated next_expected_date; for "when is it next due", quote
+          next_expected_date and say it is estimated.
         - left_out_detected_rows: how many detected rows are left out because
           the reports do not count their payments. Do not list them.
         - everyday_spending_from_history: weekly or fortnightly payees with
@@ -238,11 +240,21 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
           typical_amount: Money.new(typical, family.currency).format,
           monthly_equivalent: Money.new(monthly.round(2), family.currency).format,
           last_date: dates.last,
+          next_expected_date: next_from_history(dates.last, cadence[1]),
+          next_date_note: "estimated from the last payment and the #{cadence[1]} gap; not a date Sure has set up",
           monthly_value: monthly
         }
       end
 
       payments.sort_by { |p| -p[:monthly_value] }
+    end
+
+    # The question asked for the next date; history rows gave only the last one.
+    def next_from_history(last, cadence)
+      step = { "weekly" => ->(d) { d + 7 }, "fortnightly" => ->(d) { d + 14 }, "monthly" => ->(d) { d >> 1 } }.fetch(cadence)
+      date = step.call(last)
+      date = step.call(date) while date <= Date.current
+      date
     end
 
     # True when the row's recent payments exist and the reports count none of them.

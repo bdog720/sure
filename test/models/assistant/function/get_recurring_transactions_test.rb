@@ -122,6 +122,31 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal "$130.00", result[:monthly_bills_total][:from_history]
   end
 
+  test "a bill found in history has a next expected date after today, from its cadence" do
+    create_weekly_payments(name: "Synthetic swim school", amount: 30)
+
+    row = @fn.call[:bills_from_history].find { |r| r[:name] == "Synthetic swim school" }
+
+    assert_equal row[:last_date] + 7, row[:next_expected_date]
+    assert_operator row[:next_expected_date], :>, Date.current
+    assert_includes row[:next_date_note], "estimated"
+  end
+
+  test "a monthly bill found in history moves on by calendar months until after today" do
+    account = accounts(:depository)
+    [ 10, 40, 70 ].each do |days_ago|
+      account.entries.create!(name: "Synthetic gym", date: Date.current - days_ago.days, amount: 55,
+                              currency: "USD", entryable: Transaction.new(kind: "standard"))
+    end
+
+    row = @fn.call[:bills_from_history].find { |r| r[:name] == "Synthetic gym" }
+    expected = row[:last_date]
+    expected = expected >> 1 while expected <= Date.current
+
+    assert_equal "monthly", row[:cadence]
+    assert_equal expected, row[:next_expected_date]
+  end
+
   test "suggested income is listed apart and stays out of the bills totals" do
     account = @family.accounts.visible.first
     @family.recurring_transactions.create!(
