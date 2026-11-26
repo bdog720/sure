@@ -30,7 +30,7 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
 
     rows = @fn.call("account" => @account.name, "through_month" => through)[:months]
 
-    assert_equal "#{@this_month.strftime('%b %Y')} (rest of month)", rows.first[:month]
+    assert_match(/\A#{@this_month.strftime('%b %Y')} \(rest of month, from \d+ #{@this_month.strftime('%b')}\)\z/, rows.first[:month])
     assert_equal (1..4).map { |n| (@this_month >> n).strftime("%b %Y") }, rows.drop(1).map { |r| r[:month] }
   end
 
@@ -83,10 +83,66 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     assert Assistant::Function::ProjectCashflow.new(member).call("account" => hidden.name)[:error].present?
   end
 
+  test "the rest of this month starts the day after the last imported row and follows the days of the base months" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        add((@this_month << n) + 9.days, -1200)   # pay on the 10th
+        add((@this_month << n) + 27.days, 3000)   # loan repayment on the 28th
+      end
+      add(@this_month + 17.days, 40)              # last import: the 18th
+
+      result = @fn.call("account" => @account.name, "through_month" => @this_month.strftime("%Y-%m"))
+      rest = result[:months].first
+
+      assert_includes result[:data_as_of], (@this_month + 17.days).strftime("%-d %b %Y")
+      assert_equal "#{@this_month.strftime('%b %Y')} (rest of month, from 19 #{@this_month.strftime('%b')})", rest[:month]
+      assert_equal "$0.00", rest[:expected_in]
+      assert_equal "$3,000.00", rest[:expected_out]
+      assert_equal Money.new(@account.balance - 3000, "USD").format, rest[:end_balance]
+    end
+  end
+
+  test "the lowest balance is the low point inside a month, with its day, not only a month-end" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        add((@this_month << n) + 4.days, 3000)    # bills on the 5th
+        add((@this_month << n) + 19.days, -3000)  # pay on the 20th
+      end
+      add(@this_month + 24.days, 1)               # last import: the 25th
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+      low = Money.new(@account.balance - 3000, "USD").format
+
+      assert_equal Money.new(@account.balance, "USD").format, result[:months].last[:end_balance]
+      assert_equal low, result[:months].last[:lowest_in_month]
+      assert_includes result[:lowest_balance], low
+      assert_includes result[:lowest_balance], (next_month + 4.days).strftime("%-d %b %Y")
+    end
+  end
+
+  test "rows dated after today do not move the start" do
+    travel_to(@this_month + 25.days) do
+      add(@this_month + 9.days, 10)
+      add(@this_month + 27.days, 10) # scheduled, not yet happened
+
+      result = @fn.call("account" => @account.name)
+
+      assert_includes result[:data_as_of], (@this_month + 9.days).strftime("%-d %b %Y")
+    end
+  end
+
   test "the prompt sends affordability and future cash questions here and keeps earlier amounts" do
     prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
 
     assert_includes prompt, "project_cashflow"
     assert_includes prompt, "earlier turns"
+  end
+
+  test "the prompt puts the data date and the estimate first and forbids a firm yes" do
+    prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
+
+    assert_includes prompt, "data_as_of"
+    assert_includes prompt, "never a firm yes or no"
   end
 end
