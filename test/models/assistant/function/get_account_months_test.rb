@@ -53,6 +53,51 @@ class Assistant::Function::GetAccountMonthsTest < ActiveSupport::TestCase
     assert_equal (@last_month.end_of_month - 1.day).iso8601, row[:end_balance_date].to_s
   end
 
+  test "a balance change that no line explains gets its own line, so the lines add up" do
+    @account.entries.where(date: @last_month..@last_month.end_of_month).destroy_all
+    Balance.where(account: @account).delete_all
+    Balance.create!(account: @account, date: @last_month - 1.day, balance: 1000, currency: "USD")
+    Balance.create!(account: @account, date: @last_month.end_of_month, balance: 1200, currency: "USD")
+    transfer_in(@last_month + 2.days, 100)
+    spend(@last_month + 4.days, 40)
+
+    row = month_row(@fn.call("account" => @account.name, "months" => 1), @last_month)
+
+    assert_equal "$1,000.00", row[:start_balance]
+    assert_equal "$140.00", row[:other_change]
+    assert_equal "$1,200.00", row[:end_balance]
+  end
+
+  test "other_change is zero when the lines explain the balance" do
+    @account.entries.where(date: @last_month..@last_month.end_of_month).destroy_all
+    Balance.where(account: @account).delete_all
+    Balance.create!(account: @account, date: @last_month - 1.day, balance: 1000, currency: "USD")
+    Balance.create!(account: @account, date: @last_month.end_of_month, balance: 1060, currency: "USD")
+    transfer_in(@last_month + 2.days, 100)
+    spend(@last_month + 4.days, 40)
+
+    row = month_row(@fn.call("account" => @account.name, "months" => 1), @last_month)
+
+    assert_equal "$0.00", row[:other_change]
+  end
+
+  test "a month before the account opened says it did not exist yet" do
+    opened = @last_month + 5.days
+    @account.entries.where("date < ?", opened).destroy_all
+    Balance.where(account: @account).where("date < ?", opened).delete_all
+    Balance.create!(account: @account, date: opened, balance: 50, currency: "USD")
+    before = @last_month << 1
+
+    row = month_row(@fn.call("account" => @account.name, "months" => 2), before)
+
+    assert_includes row[:end_balance], "did not exist yet"
+    assert_includes row[:end_balance], opened.strftime("%-d %b %Y")
+  end
+
+  test "the description asks for every line that is not zero" do
+    assert_includes Assistant::Function::GetAccountMonths.description, "Quote every line that is not $0.00"
+  end
+
   test "covers the last N full months, oldest first, with a label" do
     result = @fn.call("account" => @account.name, "months" => 3)
 

@@ -21,6 +21,12 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
         Parameters: account (name or id, from get_accounts) and months (the
         last N full months, 1 to #{MAX_MONTHS}, default 3).
         Quote each month's figures and its end_balance as given.
+        Quote every line that is not $0.00, so that start_balance +
+        transferred_in + other_money_in - spent - transferred_out +
+        other_change = end_balance.
+        other_change is a balance change that no transaction explains (for
+        example a balance update). A month with end_balance "none: ..." is
+        before the account opened; say so.
       INSTRUCTIONS
     end
   end
@@ -87,18 +93,37 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
   private
     def month_row(account, start)
       finish = start.end_of_month
+      opened = opened_on(account)
+      if opened && opened > finish
+        return { month: start.strftime("%b %Y"), end_balance: "none: the account did not exist yet (opened #{opened.strftime('%-d %b %Y')})" }
+      end
+
       sums = month_sums(account, start)
       balance = account.balances.where("date <= ?", finish).order(date: :desc).first
+      before = account.balances.where("date < ?", start).order(date: :desc).first
+      start_value = before ? before.balance.to_d : (opened && opened >= start ? 0.to_d : nil)
 
-      {
+      row = {
         month: start.strftime("%b %Y"),
+        start_balance: start_value ? money(start_value, account) : "unknown",
         transferred_in: money(sums[:transferred_in], account),
+        other_money_in: money(sums[:other_money_in], account),
         spent: money(sums[:spent], account),
         transferred_out: money(sums[:transferred_out], account),
-        other_money_in: money(sums[:other_money_in], account),
         end_balance: balance ? money(balance.balance, account) : "unknown",
         end_balance_date: balance&.date
       }
+      # A balance update, or money that is not a transaction, moves the balance
+      # with no line; without this the lines did not add up to end_balance.
+      if start_value && balance && account.classification == "asset"
+        flows = sums[:transferred_in] + sums[:other_money_in] - sums[:spent] - sums[:transferred_out]
+        row[:other_change] = money(balance.balance.to_d - start_value - flows, account)
+      end
+      row
+    end
+
+    def opened_on(account)
+      [ account.balances.minimum(:date), account.entries.minimum(:date) ].compact.min
     end
 
     def unconfirmed_rows(account, from, to)
