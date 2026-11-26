@@ -31,6 +31,7 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
   end
 
   test "returns current month when no month given" do
+    past_budget(Date.current.beginning_of_month)
     result = @function.call({})
 
     assert_equal @family.currency, result[:currency]
@@ -279,6 +280,15 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
     assert_no_difference "Budget.count" do
       assert_equal Assistant::Function::GetBudget::NO_BUDGET, @function.call("month" => target.strftime("%Y-%m"))[:months].first[:budget]
+    end
+  end
+
+  test "the current month with no budget is named, and asking does not create one" do
+    current = Date.current.beginning_of_month
+    @family.budgets.where(start_date: current).destroy_all
+
+    assert_no_difference "Budget.count" do
+      assert_equal Assistant::Function::GetBudget::NO_BUDGET, @function.call({})[:months].first[:budget]
     end
   end
 
