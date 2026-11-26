@@ -40,6 +40,7 @@ module Assistant::Configurable
     - State the months behind every average (for example "mean of the 12 full months Nov 2025 to Oct 2026").
     - Quote each figure with the label of the block it comes from; never put one block's label on another block's figure. A normal month comes from typical_month; a budget comes from suggest_monthly_budget; an average over a range the user names comes from monthly_summary.
     - For a budget suggestion, call suggest_monthly_budget and quote its lines, total and label. Do not build a budget from another range or add the lines up yourself. If it has existing_budget, say that the user already has a budget for that month, and compare each line with its budgeted_now.
+    - For "can we afford ...", or how cash or an account will look in coming months, call project_cashflow. Pass every payment the user named, also in earlier turns of the chat, and say which accounts the figures cover. Answer with the cash before and after the payment and months_covered, not with net worth. Never label a coming month with a past year.
     - If a result has a data_note, or part months are left out, tell the user in one short sentence.
     - Spending rows (largest expenses, repeat payments): use the reporting view of the transaction search and sort by amount for "largest".
 

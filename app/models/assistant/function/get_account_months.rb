@@ -40,10 +40,8 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
   end
 
   def call(params = {})
-    accounts = user.accessible_accounts.visible
-    account = accounts.find_by(id: params["account"].to_s) if params["account"].to_s.match?(/\A[0-9a-f-]{36}\z/)
-    account ||= accounts.find { |a| a.name.casecmp?(params["account"].to_s.strip) }
-    return { error: "No account named #{params['account'].to_s.inspect}.", accounts: accounts.map(&:name) } unless account
+    account = find_account(params["account"])
+    return { error: "No account named #{params['account'].to_s.inspect}.", accounts: user.accessible_accounts.visible.map(&:name) } unless account
 
     count = params["months"].to_i.clamp(1, MAX_MONTHS)
     starts = (1..count).map { |n| Date.current.beginning_of_month << n }.reverse
@@ -61,20 +59,35 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
     result
   end
 
+  # Money in and out of one account over one month, by kind. Used by
+  # project_cashflow too, which leaves one-off rows out of its base.
+  def month_sums(account, start, skip_one_time: false)
+    entries = account.entries.where(date: start..start.end_of_month, entryable_type: "Transaction").includes(:entryable)
+    sums = Hash.new(0.to_d)
+    entries.each do |entry|
+      next if skip_one_time && entry.entryable.kind == "one_time"
+
+      transfer = entry.entryable.transfer?
+      key = if entry.amount.negative?
+        transfer ? :transferred_in : :other_money_in
+      else
+        transfer ? :transferred_out : :spent
+      end
+      sums[key] += entry.amount.abs
+    end
+    sums
+  end
+
+  def find_account(raw)
+    accounts = user.accessible_accounts.visible
+    account = accounts.find_by(id: raw.to_s) if raw.to_s.match?(/\A[0-9a-f-]{36}\z/)
+    account || accounts.find { |a| a.name.casecmp?(raw.to_s.strip) }
+  end
+
   private
     def month_row(account, start)
       finish = start.end_of_month
-      entries = account.entries.where(date: start..finish, entryable_type: "Transaction").includes(:entryable)
-      sums = Hash.new(0.to_d)
-      entries.each do |entry|
-        transfer = entry.entryable.transfer?
-        key = if entry.amount.negative?
-          transfer ? :transferred_in : :other_money_in
-        else
-          transfer ? :transferred_out : :spent
-        end
-        sums[key] += entry.amount.abs
-      end
+      sums = month_sums(account, start)
       balance = account.balances.where("date <= ?", finish).order(date: :desc).first
 
       {

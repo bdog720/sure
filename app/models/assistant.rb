@@ -81,6 +81,7 @@ module Assistant
         Function::GetBudget,
         Function::SuggestMonthlyBudget,
         Function::GetAccountMonths,
+        Function::ProjectCashflow,
         Function::ImportBankStatement,
         Function::SearchFamilyFiles,
         Function::CreateGoal,
