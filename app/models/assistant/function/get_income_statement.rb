@@ -289,7 +289,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       months = full.map { |bucket| month_label(bucket[:period]) }
 
       summary = {
-        label: months.empty? ? nil : "mean of the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
+        label: months.empty? ? nil : "the #{months.size} full months #{full.first[:period].start_date.strftime('%b %Y')} to #{full.last[:period].start_date.strftime('%b %Y')} (the range asked for)",
         for_a_normal_month: "Not for a normal, typical or usual month: quote typical_month (mean_expenses, mean_income, mean_net, label) instead.",
         for_a_budget: "Not for a budget: call suggest_monthly_budget instead.",
         full_months: months,
@@ -577,8 +577,15 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       [ months, window_start, window_end ]
     end
 
+    # For a figure that is only a mean (typical expenses, a budget line).
     def window_label(months, window_start, window_end)
-      "mean of the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}"
+      "mean of #{months_label(months, window_start, window_end)}"
+    end
+
+    # For a block with both mean_ and median_ figures: the months only, so a
+    # median is not quoted as "mean of ...".
+    def months_label(months, window_start, window_end)
+      "the #{months.size} full months #{window_start.strftime('%b %Y')} to #{window_end.strftime('%b %Y')}"
     end
 
     def typical_month
@@ -592,7 +599,7 @@ class Assistant::Function::GetIncomeStatement < Assistant::Function
       mean_income = (incomes.sum / count).round(2)
 
       {
-        label: window_label(months, window_start, window_end),
+        label: months_label(months, window_start, window_end),
         window_start: window_start,
         window_end: window_end,
         full_months: months.size,

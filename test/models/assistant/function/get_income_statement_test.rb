@@ -485,7 +485,7 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
 
     typical = @fn.call(@params)[:typical_month]
 
-    assert_equal "mean of the 2 full months #{first_full.strftime('%b %Y')} to #{(first_full + 1.month).strftime('%b %Y')}", typical[:label]
+    assert_equal "the 2 full months #{first_full.strftime('%b %Y')} to #{(first_full + 1.month).strftime('%b %Y')}", typical[:label]
   end
 
   test "typical month is a top-level key right after any data note, not inside insights" do
@@ -505,7 +505,14 @@ class Assistant::Function::GetIncomeStatementTest < ActiveSupport::TestCase
   test "monthly summary names its own window so it is not taken for the typical month" do
     summary = summary_for_synthetic_history
 
-    assert_equal "mean of the 3 full months Apr 2019 to Jun 2019 (the range asked for)", summary[:label]
+    assert_equal "the 3 full months Apr 2019 to Jun 2019 (the range asked for)", summary[:label]
+  end
+
+  test "the prompt says median for a median and mean for a mean" do
+    prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
+
+    assert_includes prompt, "median of the 12 full months"
+    assert_includes prompt, "Say mean for a mean_ or mean figure and median for a median_ or median figure"
   end
 
   test "description defines this year as the calendar year of today's date" do
