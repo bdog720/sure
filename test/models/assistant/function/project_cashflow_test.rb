@@ -139,10 +139,46 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     assert_includes prompt, "earlier turns"
   end
 
-  test "the prompt puts the data date and the estimate first and forbids a firm yes" do
+  test "the prompt starts the answer with say_first and leaves the decision to the user" do
     prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
 
-    assert_includes prompt, "data_as_of"
+    assert_includes prompt, "say_first"
     assert_includes prompt, "never a firm yes or no"
+    assert_includes prompt, "Never write \"you can afford\""
+  end
+
+  test "the result starts with one line that gives the data date, the start and the base months" do
+    travel_to(@this_month + 25.days) do
+      add(@this_month + 17.days, 40)
+
+      result = @fn.call("account" => @account.name)
+      line = result[:say_first]
+
+      assert_equal :say_first, result.keys.first
+      assert_includes line, "Data up to #{(@this_month + 17.days).strftime('%-d %b %Y')}"
+      assert_includes line, "projection from #{(@this_month + 18.days).strftime('%-d %b %Y')}"
+      assert_includes line, "estimate"
+      assert_includes line, (@this_month << 3).strftime("%b %Y")
+    end
+  end
+
+  test "the low point uses the real days of each base month, so pay on different days does not hide it" do
+    travel_to(@this_month + 25.days) do
+      { 3 => 7, 2 => 14, 1 => 21 }.each do |n, pay_day|
+        start = @this_month << n
+        (0..27).each { |d| add(start + d.days, 100) }   # $100 spent every day, the 1st to the 28th
+        add(start + (pay_day - 1).days, -2800)          # pay on a different day each month
+      end
+      add(@this_month + 24.days, 1)                     # last import: the 25th
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+      rest_out = 100 * [ (@this_month.end_of_month.day.clamp(..28) - 25), 0 ].max
+      low = Money.new(@account.balance - rest_out - 2100, "USD").format
+
+      assert_equal low, result[:months].last[:lowest_in_month]
+      assert_includes result[:lowest_balance], low
+      assert_includes result[:lowest_balance], (next_month + 20.days).strftime("%-d %b %Y")
+    end
   end
 end

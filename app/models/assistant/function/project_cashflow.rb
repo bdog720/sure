@@ -22,12 +22,16 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         - planned: payments or money in the user names, each { month: "YYYY-MM",
           amount (positive = money out, negative = money in), note }. Include the
           amounts from earlier turns of the chat.
-        Returns data_as_of (the last imported transaction and the start date),
+        Returns say_first (one line: the data date, the projection start and
+        the base months; start the answer with it, word for word),
+        data_as_of (the last imported transaction and the start date),
         start_balance, base (the months it repeats, day by day), one row per
         month with its real year (expected_in, expected_out, planned_out, net,
         end_balance, lowest_in_month), lowest_balance (the low point between
         paydays, with its day), and months_covered at the end.
-        Quote these figures; do not project months yourself.
+        Quote these figures; do not project months yourself. Give the low
+        point and the margin, and leave the decision to the user: do not say
+        "you can afford" or "you cannot afford".
       INSTRUCTIONS
     end
   end
@@ -63,7 +67,7 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
     first_month = start.beginning_of_month
     last = parse_month(params["through_month"]) || (first_month >> BASE_MONTHS)
     last = [ [ last, first_month ].max, first_month >> MAX_MONTHS_AHEAD ].min
-    ins, outs = day_profile(accounts, first_month)
+    ins, outs, by_month = day_profile(accounts, first_month)
     planned = planned_by_month(params["planned"])
     currency = family.currency
 
@@ -78,19 +82,18 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       plan_out = plan.sum { |p| p[:amount] }
       month_in = 0.to_d
       month_out = 0.to_d
-      month_low = nil
       balance -= plan_out
+      opening = balance
       (from..month.end_of_month).each do |day|
         day_in, day_out = day_amounts(ins, outs, day)
         month_in += day_in
         month_out += day_out
-        balance -= day_out
-        month_low = balance if month_low.nil? || balance < month_low
-        lowest = [ balance, day ] if balance < lowest.first
-        balance += day_in
+        balance += day_in - day_out
       end
       month_in = month_in.round(2)
       month_out = month_out.round(2)
+      month_low = month_low_point(by_month, month, from, opening, balance)
+      lowest = month_low if month_low.first < lowest.first
       rows << {
         month: month == first_month ? "#{month.strftime('%b %Y')} (rest of month, from #{start.strftime('%-d %b')})" : month.strftime("%b %Y"),
         expected_in: money(month_in, currency),
@@ -99,23 +102,25 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         planned: plan.map { |p| "#{p[:note].presence || 'payment'}: #{money(p[:amount], currency)}" },
         net: money(month_in - month_out - plan_out, currency),
         end_balance: money(balance, currency),
-        lowest_in_month: money([ month_low || balance, balance ].min, currency)
+        lowest_in_month: money(month_low.first, currency)
       }
       month = month >> 1
     end
 
     base_out = (outs.values.sum / BASE_MONTHS).round(2)
+    base_label = "the #{BASE_MONTHS} full months #{(first_month << BASE_MONTHS).strftime('%b %Y')} to #{(first_month << 1).strftime('%b %Y')}"
     result = {
+      say_first: say_first(data_date, start, base_label),
       accounts: accounts.map(&:name),
       data_as_of: data_as_of(data_date, start),
       start_balance: money(start_balance, currency),
-      base: "mean of the #{BASE_MONTHS} full months #{(first_month << BASE_MONTHS).strftime('%b %Y')} to #{(first_month << 1).strftime('%b %Y')}, day by day, one-off rows left out",
+      base: "mean of #{base_label}, day by day, one-off rows left out",
       months: rows,
       lowest_balance: lowest.last ? "#{money(lowest.first, currency)} on about #{lowest.last.strftime('%-d %b %Y')} (lowest point between paydays)" : "#{money(lowest.first, currency)} (the start balance)",
       end_balance: rows.last && rows.last[:end_balance]
     }
     result[:months_covered] = (balance / base_out).round(1).to_s if base_out.positive?
-    result[:how] = "Each day repeats the mean of the same day of the month in the base months, so pay and bills fall on their usual days; planned payments count on the first day of their month. It is an estimate from recent months, not a forecast of changes the user has not named."
+    result[:how] = "Each day repeats the mean of the same day of the month in the base months, so pay and bills fall on their usual days. The low point of each month is its opening balance plus the deepest dip of any base month, with the real days of that month, so pay that came on different days does not hide it. Planned payments count on the first day of their month. It is an estimate from recent months, not a forecast of changes the user has not named."
     result
   end
 
@@ -149,19 +154,54 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
     def day_profile(accounts, first_month)
       ins = Hash.new(0.to_d)
       outs = Hash.new(0.to_d)
+      by_month = {}
       starts = (1..BASE_MONTHS).map { |n| first_month << n }
       starts.each do |start|
+        days = Hash.new { |h, k| h[k] = [ 0.to_d, 0.to_d ] }
         Entry.where(account_id: accounts.map(&:id), entryable_type: "Transaction", date: start..start.end_of_month)
              .includes(:entryable).find_each do |entry|
           next if entry.entryable.kind == "one_time"
 
           target = entry.amount.negative? ? ins : outs
           target[entry.date.day] += entry.amount.abs
+          days[entry.date.day][entry.amount.negative? ? 0 : 1] += entry.amount.abs
         end
+        by_month[start] = days
       end
-      [ ins, outs ].map do |sums|
+      means = [ ins, outs ].map do |sums|
         sums.transform_values { |v| v / BASE_MONTHS }.tap { |mean| mean.default = 0.to_d }
       end
+      means + [ by_month ]
+    end
+
+    # The pay a mean spreads over several days (it came on a different day each
+    # month) made the projected low too high and put it on the wrong day. Each
+    # base month is walked with its own days from the same day of the month;
+    # its deepest dip below the opening balance (money out before money in on
+    # each day) is put on the coming month. Returns [balance, date].
+    def month_low_point(by_month, month, from, opening, closing)
+      dip = 0.to_d
+      dip_day = nil
+      by_month.each do |start, days|
+        running = 0.to_d
+        (from.day..start.end_of_month.day).each do |d|
+          day_in, day_out = days.key?(d) ? days[d] : [ 0, 0 ]
+          running -= day_out
+          if running < dip
+            dip = running
+            dip_day = d
+          end
+          running += day_in
+        end
+      end
+      candidates = [ [ opening, from ], [ closing, month.end_of_month ] ]
+      candidates << [ opening + dip, month + ([ dip_day, month.end_of_month.day ].min - 1) ] if dip_day
+      candidates.min_by(&:first)
+    end
+
+    def say_first(data_date, start, base_label)
+      data = data_date ? "Data up to #{data_date.strftime('%-d %b %Y')}" : "No transactions found"
+      "#{data}; projection from #{start.strftime('%-d %b %Y')}; an estimate from #{base_label}, not a forecast."
     end
 
     # A day past the end of a short month (the 31st in a 30-day month) folds into its last day.
