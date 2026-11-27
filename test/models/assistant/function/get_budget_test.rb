@@ -233,6 +233,8 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     other.update!(budgeted_spending: 200)
     accounts(:depository).entries.create!(name: "Synthetic over row", date: Date.current.beginning_of_month, amount: 150,
                                           currency: "USD", entryable: Transaction.new(category: categories(:food_and_drink)))
+    accounts(:depository).entries.create!(name: "Synthetic small row", date: Date.current.beginning_of_month, amount: 20,
+                                          currency: "USD", entryable: Transaction.new(category: categories(:one)))
 
     month = @function.call({})[:months].first
 
@@ -251,6 +253,29 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     month = @function.call({})[:months].first
 
     assert_includes month[:not_spent_yet], "#{categories(:one).name}: nothing spent yet this month; it may not be due yet"
+  end
+
+  test "in the current month, a line with nothing spent says so in its own percent_spent, and is not under half" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+
+    month = @function.call({})[:months].first
+    line = month[:categories].flat_map { |c| [ c ] + c[:subcategories] }.find { |c| c[:name] == categories(:one).name }
+
+    assert_equal "0.0%: nothing spent yet this month; it may not be due yet", line[:percent_spent]
+    assert_not_includes month[:under_half], categories(:one).name
+  end
+
+  test "in a past month, a line with nothing spent keeps a plain percent_spent" do
+    target = Date.current.beginning_of_month << 1
+    past_budget(target)
+
+    month = @function.call("month" => target.strftime("%Y-%m"))[:months].first
+    lines = month[:categories].flat_map { |c| [ c ] + c[:subcategories] }
+
+    assert lines.none? { |c| c[:percent_spent].include?("not be due") }
   end
 
   test "a past month has no not-spent-yet list" do

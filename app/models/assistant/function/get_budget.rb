@@ -3,6 +3,7 @@ class Assistant::Function::GetBudget < Assistant::Function
   include Assistant::Function::MonthResolvable
 
   MAX_PRIOR_MONTHS = 11
+  NOT_SPENT_YET = "nothing spent yet this month; it may not be due yet".freeze
 
   class << self
     def name
@@ -29,8 +30,9 @@ class Assistant::Function::GetBudget < Assistant::Function
         over_budget and under_half list the categories of each month (Uncategorized
         included); months_over_budget counts in how many months each category went
         over. Quote these lists; do not work them out yourself. In the current
-        month, not_spent_yet lists budgeted lines with nothing spent so far:
-        say they may not be due yet.
+        month, a budgeted line with nothing spent so far has percent_spent
+        "0.0%: nothing spent yet this month; it may not be due yet" (quote it
+        as it is), is not in under_half, and is also in not_spent_yet.
 
         Example (current month only):
 
@@ -144,13 +146,14 @@ class Assistant::Function::GetBudget < Assistant::Function
         },
         # As the budget page: over its budget, or spending with no budget.
         over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
-        under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }.map { |c| c[:name] },
+        under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }
+                         .reject { |c| budget.current? && c[:actual_amount].zero? }.map { |c| c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
       }.tap do |payload|
         # Bills not yet due this month showed as under half with no note.
         if budget.current?
           payload[:not_spent_yet] = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }
-                                         .map { |c| "#{c[:name]}: nothing spent yet this month; it may not be due yet" }
+                                         .map { |c| "#{c[:name]}: #{NOT_SPENT_YET}" }
         end
       end
     end
@@ -182,15 +185,21 @@ class Assistant::Function::GetBudget < Assistant::Function
       )
     end
 
+    # include_daily_suggestion is true for the current month only.
     def serialize_category(bc, include_daily_suggestion:)
+      budgeted = (bc.display_budgeted_spending || 0).to_d
+      actual = (bc.actual_spending || 0).to_d
+      percent = format_percent(bc.percent_of_budget_spent || 0)
+      # The answer quoted "0.0% spent" for a bill not due yet: the note was in a separate list.
+      percent += ": #{NOT_SPENT_YET}" if include_daily_suggestion && budgeted.positive? && actual.zero?
       payload = {
         name: bc.name,
         budgeted: format_money(bc.display_budgeted_spending),
         actual: format_money(bc.actual_spending),
-        budgeted_amount: (bc.display_budgeted_spending || 0).to_d,
-        actual_amount: (bc.actual_spending || 0).to_d,
+        budgeted_amount: budgeted,
+        actual_amount: actual,
         available: format_money(bc.available_to_spend),
-        percent_spent: format_percent(bc.percent_of_budget_spent || 0),
+        percent_spent: percent,
         status: category_status(bc)
       }
 
