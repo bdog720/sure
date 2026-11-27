@@ -154,4 +154,11 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
 
     assert_includes instructions, "If it has existing_budget, say that the user already has a budget"
   end
+
+  test "instructions name the budget lines with nothing spent yet this month" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "not_spent_yet"
+    assert_includes instructions, "nothing spent yet this month; it may not be due yet"
+  end
 end
