@@ -21,6 +21,18 @@ class AssistantMessage < Message
     save!
   end
 
+  # Replaces the text so far: the model wrote working text ("Let me try
+  # again.") in a round that ended in tool calls, and the next round's text
+  # is the answer. Only reached after an earlier append, so the bubble is
+  # no longer pending.
+  def replace_text!(text)
+    return false if destroyed? || frozen?
+    return append_text!(text) if pending?
+
+    self.content = text
+    save!
+  end
+
   private
 
     # Flips pending -> complete with a conditional UPDATE, so the check and the

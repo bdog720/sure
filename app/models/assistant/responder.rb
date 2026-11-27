@@ -101,7 +101,10 @@ class Assistant::Responder
             leading_whitespace << chunk.data
           else
             response_has_text = true
-            emit(:output_text, leading_whitespace + chunk.data)
+            # Text an earlier round wrote next to its tool calls was working
+            # text the user saw ("Let me try again."); this round's text replaces it.
+            emit(@text_emitted ? :replace_text : :output_text, leading_whitespace + chunk.data)
+            @text_emitted = true
             leading_whitespace = +""
           end
         end

@@ -293,6 +293,39 @@ class AssistantTest < ActiveSupport::TestCase
     assert_equal 1, response.tool_calls.size
   end
 
+  test "text from a round with tool calls is replaced by the text of a later round" do
+    @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
+    Assistant::Function::GetAccounts.any_instance.stubs(:call).returns("accounts").once
+
+    working = provider_text_chunk("Let me try again.")
+    tools_with_text = provider_response_chunk(
+      id: "1",
+      model: "gpt-4.1",
+      messages: [ provider_message(id: "1", text: working.data) ],
+      function_requests: [
+        provider_function_request(id: "1", call_id: "1", function_name: "get_accounts", function_args: "{}")
+      ]
+    )
+    answer = provider_text_chunk("Here is the answer.")
+    final = provider_response_chunk(
+      id: "2",
+      model: "gpt-4.1",
+      messages: [ provider_message(id: "2", text: answer.data) ],
+      function_requests: []
+    )
+
+    expect_provider_rounds(
+      [ working, tools_with_text ],
+      [ answer, final ]
+    )
+
+    @assistant.respond_to(@message)
+
+    response = @chat.messages.ordered.where(type: "AssistantMessage").last
+    assert_equal "complete", response.status
+    assert_equal "Here is the answer.", response.content
+  end
+
   test "cleans up the pending message when the tool-call limit is exceeded" do
     @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
     Assistant::Function::GetAccounts.any_instance.stubs(:call).returns("accounts").once

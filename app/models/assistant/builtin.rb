@@ -45,6 +45,10 @@ class Assistant::Builtin < Assistant::Base
       end
     end
 
+    responder.on(:replace_text) do |text|
+      assistant_message.replace_text!(text)
+    end
+
     responder.on(:response) do |data|
       if data[:function_tool_calls].present?
         assistant_message.tool_calls.concat(data[:function_tool_calls])
