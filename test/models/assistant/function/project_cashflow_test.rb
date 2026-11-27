@@ -132,6 +132,48 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     end
   end
 
+  test "the lowest balance says the margin above $0 in words" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        add((@this_month << n) + 4.days, 3000)
+        add((@this_month << n) + 19.days, -3000)
+      end
+      add(@this_month + 24.days, 1)
+
+      result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"))
+      margin = Money.new(@account.balance - 3000, "USD").format
+
+      assert_includes result[:lowest_balance], "about #{margin} above $0"
+    end
+  end
+
+  test "the lowest balance says how far it goes below $0" do
+    travel_to(@this_month + 25.days) do
+      big = @account.balance + 500
+      [ 3, 2, 1 ].each do |n|
+        add((@this_month << n) + 4.days, big)
+        add((@this_month << n) + 19.days, -big)
+      end
+      add(@this_month + 24.days, 1)
+
+      result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"))
+
+      assert_includes result[:lowest_balance], "about $500.00 below $0"
+    end
+  end
+
+  test "months_covered is a sentence that says what it covers and when" do
+    three_base_months(900, 900)
+
+    result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 2).strftime("%Y-%m"))
+
+    assert_match(/\AAt the end of #{(@this_month >> 2).strftime('%b %Y')} the cash covers about [\d.]+ months of the base spending\.\z/, result[:months_covered])
+  end
+
+  test "the prompt forbids the field name before the first line" do
+    assert_includes Assistant::Configurable::STATIC_INSTRUCTIONS, "Do not write the field name"
+  end
+
   test "the prompt sends affordability and future cash questions here and keeps earlier amounts" do
     prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
 

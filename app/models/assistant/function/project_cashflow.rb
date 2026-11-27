@@ -28,7 +28,9 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         start_balance, base (the months it repeats, day by day), one row per
         month with its real year (expected_in, expected_out, planned_out, net,
         end_balance, lowest_in_month), lowest_balance (the low point between
-        paydays, with its day), and months_covered at the end.
+        paydays, with its day and the margin above or below $0), and
+        months_covered (a sentence: the cash cover at the end, in months of
+        the base spending).
         Quote these figures; do not project months yourself. Give the low
         point and the margin, and leave the decision to the user: do not say
         "you can afford" or "you cannot afford".
@@ -116,10 +118,10 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       start_balance: money(start_balance, currency),
       base: "mean of #{base_label}, day by day, one-off rows left out",
       months: rows,
-      lowest_balance: lowest.last ? "#{money(lowest.first, currency)} on about #{lowest.last.strftime('%-d %b %Y')} (lowest point between paydays)" : "#{money(lowest.first, currency)} (the start balance)",
+      lowest_balance: lowest_text(lowest, currency),
       end_balance: rows.last && rows.last[:end_balance]
     }
-    result[:months_covered] = (balance / base_out).round(1).to_s if base_out.positive?
+    result[:months_covered] = "At the end of #{last.strftime('%b %Y')} the cash covers about #{(balance / base_out).round(1)} months of the base spending." if base_out.positive?
     result[:how] = "Each day repeats the mean of the same day of the month in the base months, so pay and bills fall on their usual days. The low point of each month is its opening balance plus the deepest dip of any base month, with the real days of that month, so pay that came on different days does not hide it. Planned payments count on the first day of their month. It is an estimate from recent months, not a forecast of changes the user has not named."
     result
   end
@@ -197,6 +199,14 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       candidates = [ [ opening, from ], [ closing, month.end_of_month ] ]
       candidates << [ opening + dip, month + ([ dip_day, month.end_of_month.day ].min - 1) ] if dip_day
       candidates.min_by(&:first)
+    end
+
+    # The answer gave the low point but not how far it stays above $0.
+    def lowest_text(lowest, currency)
+      value, day = lowest
+      where = day ? "on about #{day.strftime('%-d %b %Y')} (lowest point between paydays)" : "(the start balance)"
+      side = value.negative? ? "below" : "above"
+      "#{money(value, currency)} #{where}, about #{money(value.abs, currency)} #{side} $0"
     end
 
     def say_first(data_date, start, base_label)
