@@ -132,7 +132,7 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     end
   end
 
-  test "the lowest balance says the margin above $0 in words" do
+  test "the lowest balance says it stays above $0, without the same amount twice" do
     travel_to(@this_month + 25.days) do
       [ 3, 2, 1 ].each do |n|
         add((@this_month << n) + 4.days, 3000)
@@ -141,10 +141,50 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
       add(@this_month + 24.days, 1)
 
       result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"))
-      margin = Money.new(@account.balance - 3000, "USD").format
+      low = Money.new(@account.balance - 3000, "USD").format
 
-      assert_includes result[:lowest_balance], "about #{margin} above $0"
+      assert_includes result[:lowest_balance], "it stays above $0"
+      assert_equal 1, result[:lowest_balance].scan(low).size
     end
+  end
+
+  test "a through_month that is already past moves on to the same month next year, with a note" do
+    travel_to(@this_month + 25.days) do
+      past = @this_month << 9
+
+      result = @fn.call("account" => @account.name, "through_month" => past.strftime("%Y-%m"))
+
+      assert_equal (past >> 12).strftime("%b %Y"), result[:months].last[:month]
+      assert_includes result[:month_notes].join, "#{past.strftime('%b %Y')} is past; shown as #{(past >> 12).strftime('%b %Y')}"
+    end
+  end
+
+  test "a planned payment in a past month counts in that month next year, and the projection reaches it" do
+    travel_to(@this_month + 25.days) do
+      three_base_months(900, 900)
+      past = @this_month << 9
+      coming = past >> 12
+
+      result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"),
+                        "planned" => [ { "month" => past.strftime("%Y-%m"), "amount" => 2500, "note" => "Synthetic trip" } ])
+      row = result[:months].find { |r| r[:month] == coming.strftime("%b %Y") }
+
+      assert row, "the projection must run to #{coming.strftime('%b %Y')}"
+      assert_equal "$2,500.00", row[:planned_out]
+      assert_includes result[:month_notes].join, "shown as #{coming.strftime('%b %Y')}"
+    end
+  end
+
+  test "months_covered gives the cover with and without the planned payments" do
+    three_base_months(900, 900)
+    target = @this_month >> 2
+
+    result = @fn.call("account" => @account.name, "through_month" => target.strftime("%Y-%m"),
+                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => 1800, "note" => "Synthetic trip" } ])
+    match = result[:months_covered].match(/covers about (-?[\d.]+) months of the base spending; without the planned payments it would cover about (-?[\d.]+) months\./)
+
+    assert match, result[:months_covered]
+    assert_in_delta 2.0, match[2].to_f - match[1].to_f, 0.001
   end
 
   test "the lowest balance says how far it goes below $0" do
@@ -168,6 +208,22 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 2).strftime("%Y-%m"))
 
     assert_match(/\AAt the end of #{(@this_month >> 2).strftime('%b %Y')} the cash covers about [\d.]+ months of the base spending\.\z/, result[:months_covered])
+  end
+
+  test "months_covered divides by one month of base spending, not by a third of it" do
+    three_base_months(900, 900)
+
+    result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"))
+    end_balance = result[:months].last[:end_balance].delete("$,").to_d
+
+    assert_includes result[:months_covered], "covers about #{(end_balance / 900).round(1)} months"
+  end
+
+  test "the prompt says to name a moved month and never to ask which year" do
+    prompt = Assistant::Configurable::STATIC_INSTRUCTIONS
+
+    assert_includes prompt, "month_notes"
+    assert_includes prompt, "never ask the user which year"
   end
 
   test "the prompt forbids the field name before the first line" do

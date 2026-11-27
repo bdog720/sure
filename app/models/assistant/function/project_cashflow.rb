@@ -22,15 +22,20 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         - planned: payments or money in the user names, each { month: "YYYY-MM",
           amount (positive = money out, negative = money in), note }. Include the
           amounts from earlier turns of the chat.
+        A month name the user gives without a year is the next such month from
+        today. A month that is already past moves on to the same month of the
+        coming year, and month_notes says so; the projection always runs to
+        the last planned payment. Call it once; do not ask the user which year.
         Returns say_first (one line: the data date, the projection start and
         the base months; start the answer with it, word for word),
+        month_notes (months that were moved on, if any),
         data_as_of (the last imported transaction and the start date),
         start_balance, base (the months it repeats, day by day), one row per
         month with its real year (expected_in, expected_out, planned_out, net,
         end_balance, lowest_in_month), lowest_balance (the low point between
-        paydays, with its day and the margin above or below $0), and
+        paydays, with its day, and whether it stays above $0), and
         months_covered (a sentence: the cash cover at the end, in months of
-        the base spending).
+        the base spending, with and without the planned payments).
         Quote these figures; do not project months yourself. Give the low
         point and the margin, and leave the decision to the user: do not say
         "you can afford" or "you cannot afford".
@@ -67,10 +72,13 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
     data_date = last_data_date(accounts, today)
     start = [ data_date ? data_date + 1 : today, today.beginning_of_month ].max
     first_month = start.beginning_of_month
-    last = parse_month(params["through_month"]) || (first_month >> BASE_MONTHS)
-    last = [ [ last, first_month ].max, first_month >> MAX_MONTHS_AHEAD ].min
+    notes = []
+    asked = parse_month(params["through_month"])
+    last = asked ? forward(asked, first_month, notes) : (first_month >> BASE_MONTHS)
+    planned = planned_by_month(params["planned"], first_month, notes)
+    last = [ last, *planned.keys ].max
+    last = [ last, first_month >> MAX_MONTHS_AHEAD ].min
     ins, outs, by_month = day_profile(accounts, first_month)
-    planned = planned_by_month(params["planned"])
     currency = family.currency
 
     balance = accounts.sum { |a| a.balance.to_d }
@@ -109,10 +117,11 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       month = month >> 1
     end
 
-    base_out = (outs.values.sum / BASE_MONTHS).round(2)
+    base_out = outs.values.sum.round(2) # outs already holds the mean of the base months
     base_label = "the #{BASE_MONTHS} full months #{(first_month << BASE_MONTHS).strftime('%b %Y')} to #{(first_month << 1).strftime('%b %Y')}"
     result = {
       say_first: say_first(data_date, start, base_label),
+      month_notes: notes.uniq,
       accounts: accounts.map(&:name),
       data_as_of: data_as_of(data_date, start),
       start_balance: money(start_balance, currency),
@@ -121,7 +130,7 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       lowest_balance: lowest_text(lowest, currency),
       end_balance: rows.last && rows.last[:end_balance]
     }
-    result[:months_covered] = "At the end of #{last.strftime('%b %Y')} the cash covers about #{(balance / base_out).round(1)} months of the base spending." if base_out.positive?
+    result[:months_covered] = months_covered(last, balance, planned_total(planned, last), base_out) if base_out.positive?
     result[:how] = "Each day repeats the mean of the same day of the month in the base months, so pay and bills fall on their usual days. The low point of each month is its opening balance plus the deepest dip of any base month, with the real days of that month, so pay that came on different days does not hide it. Planned payments count on the first day of their month. It is an estimate from recent months, not a forecast of changes the user has not named."
     result
   end
@@ -201,12 +210,35 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       candidates.min_by(&:first)
     end
 
-    # The answer gave the low point but not how far it stays above $0.
+    # The answer gave the low point but not whether it stays above $0. Above $0
+    # the margin is the low itself, so the amount is not repeated.
     def lowest_text(lowest, currency)
       value, day = lowest
       where = day ? "on about #{day.strftime('%-d %b %Y')} (lowest point between paydays)" : "(the start balance)"
-      side = value.negative? ? "below" : "above"
-      "#{money(value, currency)} #{where}, about #{money(value.abs, currency)} #{side} $0"
+      side = value.negative? ? "it goes about #{money(value.abs, currency)} below $0" : "it stays above $0"
+      "#{money(value, currency)} #{where}; #{side}"
+    end
+
+    # The answer gave the same cover before and after a payment: the result had
+    # only the value after it.
+    def months_covered(last, balance, planned_sum, base_out)
+      text = "At the end of #{last.strftime('%b %Y')} the cash covers about #{(balance / base_out).round(1)} months of the base spending"
+      text += "; without the planned payments it would cover about #{((balance + planned_sum) / base_out).round(1)} months" unless planned_sum.zero?
+      "#{text}."
+    end
+
+    def planned_total(planned, last)
+      planned.select { |month, _| month <= last }.values.flatten.sum { |p| p[:amount] }
+    end
+
+    # A month before the projection start ("February" taken as last February)
+    # gave only the rest of this month and dropped the payment, with no word
+    # why. It moves on to the same month of the coming year, and a note says so.
+    def forward(month, first_month, notes)
+      moved = month
+      moved = moved >> 12 while moved < first_month
+      notes << "#{month.strftime('%b %Y')} is past; shown as #{moved.strftime('%b %Y')}." if moved != month
+      moved
     end
 
     def say_first(data_date, start, base_label)
@@ -220,14 +252,14 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       [ days.sum { |d| ins[d] }, days.sum { |d| outs[d] } ]
     end
 
-    def planned_by_month(raw)
+    def planned_by_month(raw, first_month, notes)
       list = raw.is_a?(String) ? (JSON.parse(raw) rescue []) : Array(raw)
       list.each_with_object(Hash.new { |h, k| h[k] = [] }) do |item, by_month|
         item = item.to_h.stringify_keys
         month = parse_month(item["month"])
         next unless month
 
-        by_month[month] << { amount: item["amount"].to_d, note: item["note"].to_s }
+        by_month[forward(month, first_month, notes)] << { amount: item["amount"].to_d, note: item["note"].to_s }
       end
     end
 
