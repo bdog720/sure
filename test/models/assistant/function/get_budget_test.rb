@@ -241,6 +241,25 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     assert_not_includes month[:under_half], "Food & Drink"
   end
 
+  test "in the current month, an under-half line with nothing spent is marked as maybe not due yet" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    other = budget.budget_categories.find { |bc| bc.category == categories(:one) }
+    other.update!(budgeted_spending: 200)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+
+    month = @function.call({})[:months].first
+
+    assert_includes month[:not_spent_yet], "#{categories(:one).name}: nothing spent yet this month; it may not be due yet"
+  end
+
+  test "a past month has no not-spent-yet list" do
+    target = Date.current.beginning_of_month << 1
+    past_budget(target)
+
+    assert_not @function.call("month" => target.strftime("%Y-%m"))[:months].first.key?(:not_spent_yet)
+  end
+
   test "counts across the months how often each category went over budget" do
     current_start = Date.current.beginning_of_month
     [ current_start << 1, current_start ].each do |start|

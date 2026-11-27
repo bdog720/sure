@@ -28,7 +28,9 @@ class Assistant::Function::GetBudget < Assistant::Function
         no amounts, has budget: "none: ..." and no figures: say so for that month.
         over_budget and under_half list the categories of each month (Uncategorized
         included); months_over_budget counts in how many months each category went
-        over. Quote these lists; do not work them out yourself.
+        over. Quote these lists; do not work them out yourself. In the current
+        month, not_spent_yet lists budgeted lines with nothing spent so far:
+        say they may not be due yet.
 
         Example (current month only):
 
@@ -144,7 +146,13 @@ class Assistant::Function::GetBudget < Assistant::Function
         over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
         under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }.map { |c| c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
-      }
+      }.tap do |payload|
+        # Bills not yet due this month showed as under half with no note.
+        if budget.current?
+          payload[:not_spent_yet] = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }
+                                         .map { |c| "#{c[:name]}: nothing spent yet this month; it may not be due yet" }
+        end
+      end
     end
 
     def strip_amounts(category)
