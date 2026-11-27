@@ -123,8 +123,9 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
         other_change = balance.balance.to_d - start_value - flows
         row[:other_change] = money(other_change, account)
       end
-      row[:in_words] = in_words(account, start_value, sums, balance&.balance&.to_d, other_change)
-      row
+      # First after the month: the model listed the separate fields as bullets
+      # and left the start balance out.
+      { month: row[:month], in_words: in_words(account, start_value, sums, balance&.balance&.to_d, other_change) }.merge(row.except(:month))
     end
 
     # The answer used field names, left out a transfer out and gave no start

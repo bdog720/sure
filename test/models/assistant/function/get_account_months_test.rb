@@ -130,6 +130,14 @@ class Assistant::Function::GetAccountMonthsTest < ActiveSupport::TestCase
     assert_equal "Start $1,000.00 + other money in (not a transfer) $30.00 - other change $10.00 = end $1,020.00", row[:in_words]
   end
 
+  test "in_words comes right after the month, and the prompt asks for it" do
+    Balance.create!(account: @account, date: @last_month - 40.days, balance: 1000, currency: "USD")
+    row = @fn.call("account" => @account.name, "months" => 1)[:months].first
+
+    assert_equal %i[month in_words], row.keys.first(2)
+    assert_includes Assistant::Configurable::STATIC_INSTRUCTIONS, "quote each month's in_words sentence as it is"
+  end
+
   test "the description asks for the sentence, not the field names" do
     assert_includes Assistant::Function::GetAccountMonths.description, "Quote in_words for each month"
   end
