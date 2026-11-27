@@ -20,7 +20,9 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
 
         Parameters: account (name or id, from get_accounts) and months (the
         last N full months, 1 to #{MAX_MONTHS}, default 3).
-        Quote each month's figures and its end_balance as given.
+        Quote in_words for each month: one sentence in plain words with the
+        start balance, every line that is not $0.00 and the end balance. Do
+        not use the field names (for example other_money_in) in the answer.
         Quote every line that is not $0.00, so that start_balance +
         transferred_in + other_money_in - spent - transferred_out +
         other_change = end_balance.
@@ -115,11 +117,30 @@ class Assistant::Function::GetAccountMonths < Assistant::Function
       }
       # A balance update, or money that is not a transaction, moves the balance
       # with no line; without this the lines did not add up to end_balance.
+      other_change = nil
       if start_value && balance && account.classification == "asset"
         flows = sums[:transferred_in] + sums[:other_money_in] - sums[:spent] - sums[:transferred_out]
-        row[:other_change] = money(balance.balance.to_d - start_value - flows, account)
+        other_change = balance.balance.to_d - start_value - flows
+        row[:other_change] = money(other_change, account)
       end
+      row[:in_words] = in_words(account, start_value, sums, balance&.balance&.to_d, other_change)
       row
+    end
+
+    # The answer used field names, left out a transfer out and gave no start
+    # balance. One sentence in plain words, every line that is not zero.
+    def in_words(account, start_value, sums, end_value, other_change)
+      parts = [ "Start #{start_value ? money(start_value, account) : 'unknown'}" ]
+      [
+        [ "+ transferred in", sums[:transferred_in] ],
+        [ "+ other money in (not a transfer)", sums[:other_money_in] ],
+        [ "- spent", sums[:spent] ],
+        [ "- transferred out", sums[:transferred_out] ]
+      ].each { |label, value| parts << "#{label} #{money(value, account)}" unless value.to_d.zero? }
+      if other_change && !other_change.zero?
+        parts << "#{other_change.negative? ? '-' : '+'} other change #{money(other_change.abs, account)}"
+      end
+      "#{parts.join(' ')} = end #{end_value ? money(end_value, account) : 'unknown'}"
     end
 
     def opened_on(account)

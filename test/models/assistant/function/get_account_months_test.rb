@@ -98,6 +98,42 @@ class Assistant::Function::GetAccountMonthsTest < ActiveSupport::TestCase
     assert_includes Assistant::Function::GetAccountMonths.description, "Quote every line that is not $0.00"
   end
 
+  def transfer_out(date, amount)
+    out = @account.entries.create!(name: "Synthetic move", date: date, amount: amount, currency: "USD", entryable: Transaction.new(kind: "funds_movement"))
+    inn = @other.entries.create!(name: "Synthetic move", date: date, amount: -amount, currency: "USD", entryable: Transaction.new(kind: "funds_movement"))
+    Transfer.create!(outflow_transaction: out.entryable, inflow_transaction: inn.entryable, status: "confirmed")
+  end
+
+  test "each month has one plain sentence with the start, every line that is not zero, and the end" do
+    @account.entries.where(date: @last_month..@last_month.end_of_month).destroy_all
+    Balance.where(account: @account).delete_all
+    Balance.create!(account: @account, date: @last_month - 1.day, balance: 1000, currency: "USD")
+    Balance.create!(account: @account, date: @last_month.end_of_month, balance: 1055, currency: "USD")
+    transfer_in(@last_month + 2.days, 100)
+    spend(@last_month + 4.days, 40)
+    transfer_out(@last_month + 6.days, 5)
+
+    row = month_row(@fn.call("account" => @account.name, "months" => 1), @last_month)
+
+    assert_equal "Start $1,000.00 + transferred in $100.00 - spent $40.00 - transferred out $5.00 = end $1,055.00", row[:in_words]
+  end
+
+  test "the sentence names other money in as not a transfer, and an unexplained change" do
+    @account.entries.where(date: @last_month..@last_month.end_of_month).destroy_all
+    Balance.where(account: @account).delete_all
+    Balance.create!(account: @account, date: @last_month - 1.day, balance: 1000, currency: "USD")
+    Balance.create!(account: @account, date: @last_month.end_of_month, balance: 1020, currency: "USD")
+    @account.entries.create!(name: "Synthetic refund", date: @last_month + 3.days, amount: -30, currency: "USD", entryable: Transaction.new(kind: "standard"))
+
+    row = month_row(@fn.call("account" => @account.name, "months" => 1), @last_month)
+
+    assert_equal "Start $1,000.00 + other money in (not a transfer) $30.00 - other change $10.00 = end $1,020.00", row[:in_words]
+  end
+
+  test "the description asks for the sentence, not the field names" do
+    assert_includes Assistant::Function::GetAccountMonths.description, "Quote in_words for each month"
+  end
+
   test "covers the last N full months, oldest first, with a label" do
     result = @fn.call("account" => @account.name, "months" => 3)
 
