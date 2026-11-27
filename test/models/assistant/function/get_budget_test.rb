@@ -268,6 +268,17 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     assert_not_includes month[:under_half], categories(:one).name
   end
 
+  test "not_spent_yet comes right after the month label, before the figures" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+
+    keys = @function.call({})[:months].first.keys
+
+    assert_equal [ :month, :label, :not_spent_yet ], keys.first(3)
+  end
+
   test "in a past month, a line with nothing spent keeps a plain percent_spent" do
     target = Date.current.beginning_of_month << 1
     past_budget(target)

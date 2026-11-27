@@ -121,9 +121,14 @@ class Assistant::Function::GetBudget < Assistant::Function
       end
       lines = categories.flat_map { |c| [ c ] + c[:subcategories].reject { |sub| sub[:inherits_parent_budget] } }
 
+      # Bills not yet due this month showed as under half with no note, and the
+      # answer left this list out while it came after all the figures.
+      not_spent = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }
+                       .map { |c| "#{c[:name]}: #{NOT_SPENT_YET}" }
       {
         month: budget.to_param,
         label: month_label(budget.start_date),
+        not_spent_yet: (not_spent if budget.current?),
         period: {
           start_date: budget.start_date,
           end_date: budget.end_date
@@ -149,13 +154,7 @@ class Assistant::Function::GetBudget < Assistant::Function
         under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }
                          .reject { |c| budget.current? && c[:actual_amount].zero? }.map { |c| c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
-      }.tap do |payload|
-        # Bills not yet due this month showed as under half with no note.
-        if budget.current?
-          payload[:not_spent_yet] = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }
-                                         .map { |c| "#{c[:name]}: #{NOT_SPENT_YET}" }
-        end
-      end
+      }.compact
     end
 
     def strip_amounts(category)
