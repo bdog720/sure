@@ -23,11 +23,14 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     refute @function.strict_mode?
   end
 
-  test "params_schema declares optional month and prior_months" do
+  # Gemma 4 on Ollama sometimes writes a call with no arguments as
+  # call:get_budget({}); the Ollama gemma4 parser drops it and the turn comes
+  # back empty (10 to 13 of 20 replays). With month required: 1 of 20.
+  test "params_schema requires month and keeps prior_months optional" do
     schema = @function.params_schema
-    assert schema[:properties].key?(:month)
     assert schema[:properties].key?(:prior_months)
-    assert_empty schema[:required]
+    assert_equal [ "month" ], schema[:required]
+    assert_includes schema[:properties][:month][:description], "Always pass it"
   end
 
   test "returns current month when no month given" do

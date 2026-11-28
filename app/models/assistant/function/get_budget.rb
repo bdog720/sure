@@ -58,7 +58,7 @@ class Assistant::Function::GetBudget < Assistant::Function
       properties: {
         month: {
           type: "string",
-          description: "Target month in YYYY-MM or MMM-YYYY format. Defaults to the current month."
+          description: "Target month in YYYY-MM or MMM-YYYY format. Always pass it; for this month, use the month of today's date."
         },
         prior_months: {
           type: "integer",
@@ -66,7 +66,10 @@ class Assistant::Function::GetBudget < Assistant::Function
           minimum: 0,
           maximum: MAX_PRIOR_MONTHS
         }
-      }
+      },
+      # Required: a call with no arguments is the form the Ollama gemma4
+      # parser drops (see get_budget_test).
+      required: [ "month" ]
     )
   end
 
