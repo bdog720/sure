@@ -158,7 +158,6 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
   test "instructions name the budget lines with nothing spent yet this month" do
     instructions = Assistant.config_for(chats(:one))[:instructions]
 
-    assert_includes instructions, "not_spent_yet"
-    assert_includes instructions, "nothing spent yet this month; it may not be due yet"
+    assert_includes instructions, "quote the not_spent_yet sentence word for word"
   end
 end

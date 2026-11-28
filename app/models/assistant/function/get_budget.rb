@@ -32,7 +32,7 @@ class Assistant::Function::GetBudget < Assistant::Function
         over. Quote these lists; do not work them out yourself. In the current
         month, a budgeted line with nothing spent so far has percent_spent
         "0.0%: nothing spent yet this month; it may not be due yet" (quote it
-        as it is), is not in under_half, and is also in not_spent_yet.
+        as it is), is not in under_half, and is named in not_spent_yet, one sentence to quote word for word.
 
         Example (current month only):
 
@@ -123,8 +123,7 @@ class Assistant::Function::GetBudget < Assistant::Function
 
       # Bills not yet due this month showed as under half with no note, and the
       # answer left this list out while it came after all the figures.
-      not_spent = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }
-                       .map { |c| "#{c[:name]}: #{NOT_SPENT_YET}" }
+      not_spent = not_spent_sentence(lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }.map { |c| c[:name] })
       {
         month: budget.to_param,
         label: month_label(budget.start_date),
@@ -185,6 +184,14 @@ class Assistant::Function::GetBudget < Assistant::Function
     end
 
     # include_daily_suggestion is true for the current month only.
+    # One sentence, not a list: given a list, the model wrote its own heading
+    # and dropped "it may not be due yet".
+    def not_spent_sentence(names)
+      return if names.empty?
+
+      "Nothing spent yet this month on #{names.to_sentence(last_word_connector: " and ", two_words_connector: " and ")} (it may not be due yet)."
+    end
+
     def serialize_category(bc, include_daily_suggestion:)
       budgeted = (bc.display_budgeted_spending || 0).to_d
       actual = (bc.actual_spending || 0).to_d

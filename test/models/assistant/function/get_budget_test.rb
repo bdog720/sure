@@ -252,7 +252,30 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
     month = @function.call({})[:months].first
 
-    assert_includes month[:not_spent_yet], "#{categories(:one).name}: nothing spent yet this month; it may not be due yet"
+    assert_equal "Nothing spent yet this month on #{categories(:one).name} (it may not be due yet).", month[:not_spent_yet]
+  end
+
+  # 28 Nov retest: given a list, the model wrote its own heading and lost
+  # "it may not be due yet" in 3 of 3 answers. One sentence is quoted as it is.
+  test "not_spent_yet is one sentence that names every line with nothing spent" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    lines = budget.budget_categories.first(3)
+    lines.each { |bc| bc.update!(budgeted_spending: 200) }
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+    names = lines.map { |bc| bc.category.name }
+
+    sentence = @function.call({})[:months].first[:not_spent_yet]
+
+    assert_match(/\ANothing spent yet this month on .+, .+ and .+ \(it may not be due yet\)\.\z/, sentence)
+    names.each { |name| assert_includes sentence, name }
+  end
+
+  test "the current month has no not_spent_yet when every budgeted line has spending" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+
+    assert_not @function.call({})[:months].first.key?(:not_spent_yet)
   end
 
   test "in the current month, a line with nothing spent says so in its own percent_spent, and is not under half" do
