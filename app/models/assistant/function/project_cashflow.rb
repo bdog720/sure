@@ -20,8 +20,9 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         - account (optional): one account's name or id; without it, all cash accounts together.
         - through_month: the last month to show, "YYYY-MM" (default 3 months ahead).
         - planned: payments or money in the user names, each { month: "YYYY-MM",
-          amount (positive = money out, negative = money in), note }. Include the
-          amounts from earlier turns of the chat.
+          amount (the size, always positive), direction ("out" for money that
+          leaves, such as a deposit, payment or purchase; "in" for money that
+          comes in), note }. Include the amounts from earlier turns of the chat.
         A month name the user gives without a year is the next such month from
         today. A month that is already past moves on to the same month of the
         coming year, and month_notes says so; the projection always runs to
@@ -54,10 +55,17 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         through_month: { type: "string", description: "Last month to show, YYYY-MM" },
         planned: {
           type: "array",
-          description: "Payments the user names: amount positive for money out, negative for money in",
+          description: "Payments or money in the user names; amount is the size, direction says out or in",
+          # The model chose the sign itself and sent a trip deposit as money in.
           items: {
             type: "object",
-            properties: { month: { type: "string" }, amount: { type: "number" }, note: { type: "string" } }
+            properties: {
+              month: { type: "string" },
+              amount: { type: "number" },
+              direction: { type: "string", enum: %w[out in] },
+              note: { type: "string" }
+            },
+            required: %w[month amount direction]
           }
         }
       }
@@ -259,7 +267,18 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         month = parse_month(item["month"])
         next unless month
 
-        by_month[forward(month, first_month, notes)] << { amount: item["amount"].to_d, note: item["note"].to_s }
+        by_month[forward(month, first_month, notes)] << { amount: signed_amount(item), note: item["note"].to_s }
+      end
+    end
+
+    # Positive is money out. The direction decides the sign; an item without
+    # one keeps the sign it came with.
+    def signed_amount(item)
+      amount = item["amount"].to_d
+      case item["direction"].to_s.downcase
+      when "out" then amount.abs
+      when "in" then -amount.abs
+      else amount
       end
     end
 

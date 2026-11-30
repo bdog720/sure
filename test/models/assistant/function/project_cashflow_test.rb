@@ -58,6 +58,38 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     assert_equal Money.new(@account.balance - 2500, "USD").format, row[:end_balance]
   end
 
+  # The retest of -17 sent a trip deposit as a negative amount, so it was added to the cash.
+  test "a payment with direction out lowers the balance even when the amount is negative" do
+    three_base_months(900, 900)
+    target = @this_month >> 2
+
+    result = @fn.call("account" => @account.name, "through_month" => target.strftime("%Y-%m"),
+                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => -500, "direction" => "out", "note" => "Synthetic deposit" } ])
+    row = result[:months].last
+
+    assert_equal "$500.00", row[:planned_out]
+    assert_equal Money.new(@account.balance - 500, "USD").format, row[:end_balance]
+  end
+
+  test "a payment with direction in raises the balance even when the amount is positive" do
+    three_base_months(900, 900)
+    target = @this_month >> 2
+
+    result = @fn.call("account" => @account.name, "through_month" => target.strftime("%Y-%m"),
+                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => 500, "direction" => "in", "note" => "Synthetic refund" } ])
+    row = result[:months].last
+
+    assert_equal "-$500.00", row[:planned_out]
+    assert_equal Money.new(@account.balance + 500, "USD").format, row[:end_balance]
+  end
+
+  test "params_schema requires month, amount and direction for each payment" do
+    item = @fn.params_schema[:properties][:planned][:items]
+
+    assert_equal %w[out in], item[:properties][:direction][:enum]
+    assert_equal %w[month amount direction], item[:required]
+  end
+
   test "one-off rows are left out of the base" do
     three_base_months(900, 900)
     add((@this_month << 2) + 12.days, 6000, kind: "one_time")
