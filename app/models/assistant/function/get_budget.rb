@@ -147,11 +147,7 @@ class Assistant::Function::GetBudget < Assistant::Function
           percent_of_budget_spent: format_percent(budget.initialized? ? budget.percent_of_budget_spent : 0),
           overage_percent: format_percent(budget.overage_percent)
         },
-        income: {
-          expected_income: format_money(budget.expected_income),
-          actual_income: format_money(budget.actual_income),
-          remaining_expected_income: format_money((budget.expected_income || 0) - budget.actual_income)
-        },
+        income: income_payload(budget),
         # As the budget page: over its budget, or spending with no budget.
         over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
         # Leaving the 0-spent lines out gave "no categories used less than half".
@@ -191,6 +187,17 @@ class Assistant::Function::GetBudget < Assistant::Function
     # include_daily_suggestion is true for the current month only.
     # One sentence, not a list: given a list, the model wrote its own heading
     # and dropped "it may not be due yet".
+    # Income above the plan gave "remaining expected income of -$X" in an answer.
+    def income_payload(budget)
+      remaining = (budget.expected_income || 0).to_d - budget.actual_income.to_d
+      {
+        expected_income: format_money(budget.expected_income),
+        actual_income: format_money(budget.actual_income),
+        remaining_expected_income: format_money([ remaining, 0 ].max),
+        income_above_expected: (format_money(-remaining) if remaining.negative?)
+      }.compact
+    end
+
     def not_spent_sentence(names)
       return if names.empty?
 

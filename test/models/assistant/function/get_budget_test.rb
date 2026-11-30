@@ -296,6 +296,29 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     assert_not_includes month[:under_half], categories(:one).name
   end
 
+  # The retest of -17 quoted "remaining expected income of -$X" when income was above the plan.
+  test "remaining_expected_income stops at $0 and the extra is income_above_expected" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.update_columns(expected_income: 1000)
+    Budget.any_instance.stubs(:actual_income).returns(1250.to_d)
+
+    income = @function.call({})[:months].first[:income]
+
+    assert_equal "$0.00", income[:remaining_expected_income]
+    assert_equal "$250.00", income[:income_above_expected]
+  end
+
+  test "below the expected income, there is no income_above_expected" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.update_columns(expected_income: 1000)
+    Budget.any_instance.stubs(:actual_income).returns(400.to_d)
+
+    income = @function.call({})[:months].first[:income]
+
+    assert_equal "$600.00", income[:remaining_expected_income]
+    assert_not income.key?(:income_above_expected)
+  end
+
   test "the description says a line with nothing spent is in under_half with a note" do
     assert_includes @function.description, "under_half with \"(nothing spent yet)\""
   end
