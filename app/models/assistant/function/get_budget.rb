@@ -32,7 +32,8 @@ class Assistant::Function::GetBudget < Assistant::Function
         over. Quote these lists; do not work them out yourself. In the current
         month, a budgeted line with nothing spent so far has percent_spent
         "0.0%: nothing spent yet this month; it may not be due yet" (quote it
-        as it is), is not in under_half, and is named in not_spent_yet, one sentence to quote word for word.
+        as it is), is in under_half with "(nothing spent yet)" after its name, and is
+        named in not_spent_yet, one sentence to quote word for word.
 
         Example (current month only):
 
@@ -153,8 +154,9 @@ class Assistant::Function::GetBudget < Assistant::Function
         },
         # As the budget page: over its budget, or spending with no budget.
         over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
+        # Leaving the 0-spent lines out gave "no categories used less than half".
         under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }
-                         .reject { |c| budget.current? && c[:actual_amount].zero? }.map { |c| c[:name] },
+                         .map { |c| budget.current? && c[:actual_amount].zero? ? "#{c[:name]} (nothing spent yet)" : c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
       }.compact
     end

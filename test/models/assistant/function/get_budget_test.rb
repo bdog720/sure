@@ -281,7 +281,8 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     assert_not @function.call({})[:months].first.key?(:not_spent_yet)
   end
 
-  test "in the current month, a line with nothing spent says so in its own percent_spent, and is not under half" do
+  # The retest of -17 answered "no categories used less than half" while one line was at 0%.
+  test "in the current month, a line with nothing spent says so in its own percent_spent, and is under half with a note" do
     budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
     budget.budget_categories.update_all(budgeted_spending: 0)
     budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
@@ -291,7 +292,12 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     line = month[:categories].flat_map { |c| [ c ] + c[:subcategories] }.find { |c| c[:name] == categories(:one).name }
 
     assert_equal "0.0%: nothing spent yet this month; it may not be due yet", line[:percent_spent]
+    assert_includes month[:under_half], "#{categories(:one).name} (nothing spent yet)"
     assert_not_includes month[:under_half], categories(:one).name
+  end
+
+  test "the description says a line with nothing spent is in under_half with a note" do
+    assert_includes @function.description, "under_half with \"(nothing spent yet)\""
   end
 
   test "not_spent_yet comes right after the month label, before the figures" do
