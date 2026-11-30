@@ -59,35 +59,40 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
   end
 
   # The retest of -17 sent a trip deposit as a negative amount, so it was added to the cash.
-  test "a payment with direction out lowers the balance even when the amount is negative" do
+  test "a planned item of kind payment lowers the balance even when the amount is negative" do
     three_base_months(900, 900)
     target = @this_month >> 2
 
     result = @fn.call("account" => @account.name, "through_month" => target.strftime("%Y-%m"),
-                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => -500, "direction" => "out", "note" => "Synthetic deposit" } ])
+                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => -500, "kind" => "payment", "note" => "Synthetic deposit" } ])
     row = result[:months].last
 
     assert_equal "$500.00", row[:planned_out]
     assert_equal Money.new(@account.balance - 500, "USD").format, row[:end_balance]
   end
 
-  test "a payment with direction in raises the balance even when the amount is positive" do
+  test "a planned item of kind income raises the balance even when the amount is positive" do
     three_base_months(900, 900)
     target = @this_month >> 2
 
     result = @fn.call("account" => @account.name, "through_month" => target.strftime("%Y-%m"),
-                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => 500, "direction" => "in", "note" => "Synthetic refund" } ])
+                      "planned" => [ { "month" => target.strftime("%Y-%m"), "amount" => 500, "kind" => "income", "note" => "Synthetic refund" } ])
     row = result[:months].last
 
     assert_equal "-$500.00", row[:planned_out]
     assert_equal Money.new(@account.balance + 500, "USD").format, row[:end_balance]
   end
 
-  test "params_schema requires month, amount and direction for each payment" do
+  test "params_schema requires month, amount and kind (payment or income) for each item" do
     item = @fn.params_schema[:properties][:planned][:items]
 
-    assert_equal %w[out in], item[:properties][:direction][:enum]
-    assert_equal %w[month amount direction], item[:required]
+    assert_equal %w[payment income], item[:properties][:kind][:enum]
+    assert_equal %w[month amount kind], item[:required]
+  end
+
+  # With out/in, the -18 synthetic run still sent a trip deposit as "in" (1 of 3).
+  test "the description says a deposit the user pays is a payment" do
+    assert_includes @fn.description, "a deposit the user pays (for a trip, a booking or a purchase) is a payment"
   end
 
   test "one-off rows are left out of the base" do
