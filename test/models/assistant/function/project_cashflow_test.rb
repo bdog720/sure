@@ -335,6 +335,29 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     end
   end
 
+  # 9 Dec retest: "about 30 Mar", thousands below the March month-end, with
+  # pay mid-month. A base month whose pay came early (in the month before)
+  # has no money in, so its "dip" ran to its last day. Only a dip before money
+  # in of the same base month is between paydays.
+  test "a base month with no money in gives no low point at its end" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        start = @this_month << n
+        (0..27).each { |d| add(start + d.days, 100) } # $100 a day, the 1st to the 28th
+      end
+      add((@this_month << 3) + 14.days, -3000)        # pay on the 15th
+      add((@this_month << 2) + 14.days, -3000)        # pay on the 15th
+      add((@this_month << 2) + 27.days, -3000)        # next month's pay came early, on the 28th
+      add(@this_month + 24.days, 1)
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+
+      assert_includes result[:lowest_balance], "on about 15 "
+      assert_not_includes result[:lowest_balance], "on about 28 "
+    end
+  end
+
   test "a low point at a month-end gives no second end balance" do
     travel_to(@this_month + 25.days) do
       [ 3, 2, 1 ].each { |n| add((@this_month << n) + 9.days, 500) } # only money out

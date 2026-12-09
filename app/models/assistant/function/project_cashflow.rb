@@ -204,8 +204,15 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       dip = 0.to_d
       dip_day = nil
       by_month.each do |start, days|
+        # 9 Dec retest: a base month whose pay came early (in the month
+        # before) has no money in, and its "dip" ran to its last day, thousands
+        # below the month-end. Only a dip before money in of the same month is
+        # between paydays; the month-end itself is the closing candidate.
+        last_in = (from.day..start.end_of_month.day).select { |d| days.key?(d) && days[d][0].positive? }.max
+        next unless last_in
+
         running = 0.to_d
-        (from.day..start.end_of_month.day).each do |d|
+        (from.day..last_in).each do |d|
           day_in, day_out = days.key?(d) ? days[d] : [ 0, 0 ]
           running -= day_out
           if running < dip
