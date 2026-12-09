@@ -160,4 +160,13 @@ class AssistantConfigurableTest < ActiveSupport::TestCase
 
     assert_includes instructions, "quote the not_spent_yet sentence word for word"
   end
+
+  # 9 Dec retest of 0.7.7-hl-1: "Do not call such a line under budget" made the
+  # answers drop the lines with nothing spent from "which used less than half".
+  test "instructions keep the lines with nothing spent in the answer about less than half" do
+    instructions = Assistant.config_for(chats(:one))[:instructions]
+
+    assert_includes instructions, "quote each month's under_half_in_words sentence word for word"
+    assert_not_includes instructions, "Do not call such a line under budget or on track."
+  end
 end

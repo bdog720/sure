@@ -319,8 +319,94 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
     assert_not income.key?(:income_above_expected)
   end
 
+  # 9 Dec retest of 0.7.7-hl-1: for "which lines used less than half", the
+  # answers left out the lines with nothing spent (0 of 4 synthetic runs listed them).
+  test "under_half_in_words is one sentence with the under-half lines and the lines with nothing spent yet" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+    budget.budget_categories.find { |bc| bc.category == categories(:food_and_drink) }.update!(budgeted_spending: 100)
+    budget.update_columns(budgeted_spending: budget.reload.allocated_spending)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+    accounts(:depository).entries.create!(name: "Synthetic small row", date: Date.current.beginning_of_month, amount: 20,
+                                          currency: "USD", entryable: Transaction.new(category: categories(:food_and_drink)))
+
+    month = @function.call({})[:months].first
+
+    assert_equal "Less than half of the budget used in #{month[:label]}: Food & Drink (20.0%); " \
+                 "nothing spent yet on #{categories(:one).name} (it may not be due yet).", month[:under_half_in_words]
+  end
+
+  test "in a past month, under_half_in_words gives each line with its percent and no not-due note" do
+    target = Date.current.beginning_of_month << 1
+    budget = past_budget(target)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+
+    month = @function.call("month" => target.strftime("%Y-%m"))[:months].first
+
+    assert_includes month[:under_half_in_words], "#{categories(:one).name} (0.0%)"
+    assert_not_includes month[:under_half_in_words], "not be due"
+  end
+
+  test "under_half_in_words says so when no line used less than half" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.update_columns(budgeted_spending: 0)
+
+    month = @function.call({})[:months].first
+
+    assert_equal "No budget line used less than half of its budget in #{month[:label]}.", month[:under_half_in_words]
+  end
+
+  test "under_half_in_words comes right after not_spent_yet, before the figures" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+
+    keys = @function.call({})[:months].first.keys
+
+    assert_equal [ :month, :label, :not_spent_yet, :under_half_in_words ], keys.first(4)
+  end
+
+  # 9 Dec retest: an answer said the budget had no Uncategorized line. The
+  # budget page shows it (the money not given to any line) with nothing spent.
+  test "the Uncategorized line is in categories when the budget page shows it, with nothing spent" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 0)
+    budget.budget_categories.find { |bc| bc.category == categories(:one) }.update!(budgeted_spending: 200)
+    budget.update_columns(budgeted_spending: 500)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+    uncategorized = Budget.find(budget.id).uncategorized_budget_category
+    assert uncategorized.on_track?, "the budget page shows Uncategorized as on track"
+
+    month = @function.call({})[:months].first
+    line = month[:categories].find { |c| c[:name] == Category.uncategorized_name }
+
+    assert line, "the Uncategorized line should be in categories"
+    assert_not_includes line[:percent_spent], "not be due"
+    assert_not_includes month[:not_spent_yet], Category.uncategorized_name
+    assert_includes month[:under_half_in_words], "#{Category.uncategorized_name} (0.0%)"
+  end
+
+  test "the Uncategorized line is left out when the budget page leaves it out" do
+    budget = Budget.find_or_bootstrap(@family, start_date: Date.current.beginning_of_month, user: @user)
+    budget.budget_categories.update_all(budgeted_spending: 50)
+    budget.update_columns(budgeted_spending: budget.reload.allocated_spending)
+    accounts(:depository).entries.where(date: Date.current.beginning_of_month..).destroy_all
+
+    names = @function.call({})[:months].first[:categories].map { |c| c[:name] }
+
+    assert_not_includes names, Category.uncategorized_name
+  end
+
   test "the description says a line with nothing spent is in under_half with a note" do
     assert_includes @function.description, "under_half with \"(nothing spent yet)\""
+  end
+
+  test "the description names under_half_in_words as the sentence to quote" do
+    assert_includes @function.description, "under_half_in_words"
   end
 
   test "not_spent_yet comes right after the month label, before the figures" do

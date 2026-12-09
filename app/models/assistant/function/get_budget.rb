@@ -33,7 +33,9 @@ class Assistant::Function::GetBudget < Assistant::Function
         month, a budgeted line with nothing spent so far has percent_spent
         "0.0%: nothing spent yet this month; it may not be due yet" (quote it
         as it is), is in under_half with "(nothing spent yet)" after its name, and is
-        named in not_spent_yet, one sentence to quote word for word.
+        named in not_spent_yet, one sentence to quote word for word. For "which
+        lines used less than half", quote each month's under_half_in_words
+        sentence word for word: it keeps the lines with nothing spent yet.
 
         Example (current month only):
 
@@ -120,18 +122,24 @@ class Assistant::Function::GetBudget < Assistant::Function
       groups = BudgetCategory::Group.for(budget.budget_categories)
       categories = groups.map { |group| serialize_group(group, include_daily_suggestion: budget.current?) }
       uncategorized = budget.uncategorized_budget_category
-      if uncategorized.actual_spending.to_d.positive?
-        categories << serialize_category(uncategorized, include_daily_suggestion: false).merge(subcategories: [])
+      # As the budget page: over (or spending with no budget), or on track with
+      # the money not given to any line. With spending as the only test, an
+      # answer said the budget had no Uncategorized line.
+      if uncategorized.any_over_budget? || uncategorized.on_track?
+        categories << serialize_category(uncategorized, include_daily_suggestion: false).merge(color: uncategorized.category.color, subcategories: [])
       end
       lines = categories.flat_map { |c| [ c ] + c[:subcategories].reject { |sub| sub[:inherits_parent_budget] } }
 
       # Bills not yet due this month showed as under half with no note, and the
       # answer left this list out while it came after all the figures.
-      not_spent = not_spent_sentence(lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? }.map { |c| c[:name] })
+      # Uncategorized holds no bills: its amount is what no line was given.
+      not_spent_names = budget.current? ? lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount].zero? && c[:name] != Category.uncategorized_name }.map { |c| c[:name] } : []
+      under_half_lines = lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }
       {
         month: budget.to_param,
         label: month_label(budget.start_date),
-        not_spent_yet: (not_spent if budget.current?),
+        not_spent_yet: not_spent_sentence(not_spent_names),
+        under_half_in_words: under_half_sentence(month_label(budget.start_date), under_half_lines, not_spent_names),
         period: {
           start_date: budget.start_date,
           end_date: budget.end_date
@@ -151,8 +159,7 @@ class Assistant::Function::GetBudget < Assistant::Function
         # As the budget page: over its budget, or spending with no budget.
         over_budget: lines.select { |c| %w[over_budget unbudgeted].include?(c[:status]) }.map { |c| c[:name] },
         # Leaving the 0-spent lines out gave "no categories used less than half".
-        under_half: lines.select { |c| c[:budgeted_amount].positive? && c[:actual_amount] < c[:budgeted_amount] / 2 }
-                         .map { |c| budget.current? && c[:actual_amount].zero? ? "#{c[:name]} (nothing spent yet)" : c[:name] },
+        under_half: under_half_lines.map { |c| not_spent_names.include?(c[:name]) ? "#{c[:name]} (nothing spent yet)" : c[:name] },
         categories: categories.map { |c| strip_amounts(c) }
       }.compact
     end
@@ -201,7 +208,24 @@ class Assistant::Function::GetBudget < Assistant::Function
     def not_spent_sentence(names)
       return if names.empty?
 
-      "Nothing spent yet this month on #{names.to_sentence(last_word_connector: " and ", two_words_connector: " and ")} (it may not be due yet)."
+      "Nothing spent yet this month on #{and_list(names)} (it may not be due yet)."
+    end
+
+    # 9 Dec retest of 0.7.7-hl-1: given the under_half list, the answers to
+    # "which lines used less than half" dropped the lines with nothing spent
+    # yet, or put them in a side note. One sentence per month to quote.
+    def under_half_sentence(label, lines, not_spent_names)
+      return "No budget line used less than half of its budget in #{label}." if lines.empty?
+
+      spent, not_spent = lines.partition { |c| not_spent_names.exclude?(c[:name]) }
+      parts = []
+      parts << and_list(spent.map { |c| "#{c[:name]} (#{c[:percent_spent]})" }) if spent.any?
+      parts << "nothing spent yet on #{and_list(not_spent.map { |c| c[:name] })} (it may not be due yet)" if not_spent.any?
+      "Less than half of the budget used in #{label}: #{parts.join('; ')}."
+    end
+
+    def and_list(items)
+      items.to_sentence(last_word_connector: " and ", two_words_connector: " and ")
     end
 
     def serialize_category(bc, include_daily_suggestion:)
