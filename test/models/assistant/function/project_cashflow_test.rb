@@ -358,6 +358,53 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
     end
   end
 
+  # The same shape from a move between two of the user's own cash accounts:
+  # with both legs in the projection, out came before in on the same day.
+  test "a move between two projected cash accounts is no low point" do
+    other = accounts(:connected)
+    other.entries.where(date: (@this_month << 3)..).destroy_all
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        start = @this_month << n
+        (0..27).each { |d| add(start + d.days, 100) }
+        add(start + 14.days, -3000)                                   # pay on the 15th
+      end
+      move_day = (@this_month << 1) + 27.days
+      add(move_day, 4000, kind: "funds_movement")                     # out of checking on the 28th
+      other.entries.create!(name: "Synthetic move in", date: move_day, amount: -4000, currency: "USD",
+                            entryable: Transaction.new(kind: "funds_movement"))
+      add(@this_month + 24.days, 1)
+      other.entries.create!(name: "Synthetic row", date: @this_month + 24.days, amount: 1, currency: "USD", entryable: Transaction.new)
+      next_month = @this_month >> 1
+
+      result = @fn.call("through_month" => next_month.strftime("%Y-%m"))
+
+      assert_includes result[:accounts], other.name
+      assert_includes result[:lowest_balance], "on about 15 "
+      assert_not_includes result[:lowest_balance], "on about 28 "
+    end
+  end
+
+  # One base month with a large late payment and a small refund after it: the
+  # low took the full payment, the month-end a third of it.
+  test "one base month's late payment does not make a low far below the month-end" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        start = @this_month << n
+        (0..27).each { |d| add(start + d.days, 100) }
+        add(start + 14.days, -3000)
+      end
+      add((@this_month << 1) + 26.days, 4000)                         # a one-month payment on the 27th
+      add((@this_month << 1) + 27.days, -10)                          # a small refund on the 28th
+      add(@this_month + 24.days, 1)
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+
+      assert_not_includes result[:lowest_balance], "on about 27 "
+    end
+  end
+
   test "a low point at a month-end gives no second end balance" do
     travel_to(@this_month + 25.days) do
       [ 3, 2, 1 ].each { |n| add((@this_month << n) + 9.days, 500) } # only money out

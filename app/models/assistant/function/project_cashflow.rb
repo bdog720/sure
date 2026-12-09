@@ -179,9 +179,11 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       starts = (1..BASE_MONTHS).map { |n| first_month << n }
       starts.each do |start|
         days = Hash.new { |h, k| h[k] = [ 0.to_d, 0.to_d ] }
-        Entry.where(account_id: accounts.map(&:id), entryable_type: "Transaction", date: start..start.end_of_month)
-             .includes(:entryable).find_each do |entry|
-          next if entry.entryable.kind == "one_time"
+        entries = Entry.where(account_id: accounts.map(&:id), entryable_type: "Transaction", date: start..start.end_of_month)
+                       .includes(:entryable).to_a
+        moves = own_account_moves(entries)
+        entries.each do |entry|
+          next if entry.entryable.kind == "one_time" || moves.include?(entry.id)
 
           target = entry.amount.negative? ? ins : outs
           target[entry.date.day] += entry.amount.abs
@@ -193,6 +195,25 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         sums.transform_values { |v| v / BASE_MONTHS }.tap { |mean| mean.default = 0.to_d }
       end
       means + [ by_month ]
+    end
+
+    # 9 Dec retest: a low "about 30 Mar", thousands below the month-end, for
+    # all cash accounts. A move between two of the projected accounts has an
+    # out and an in on the same day; the low takes the out before the in, so
+    # the move looked like a payment. A same-day pair of equal and opposite
+    # rows in two of these accounts is left out (matched as a transfer or not).
+    def own_account_moves(entries)
+      ids = Set.new
+      entries.group_by { |e| [ e.date, e.amount.abs ] }.each_value do |group|
+        outs, ins = group.partition { |e| e.amount.positive? }
+        outs.each do |out|
+          match = ins.find { |e| e.account_id != out.account_id && ids.exclude?(e.id) }
+          next unless match
+
+          ids << out.id << match.id
+        end
+      end
+      ids
     end
 
     # The pay a mean spreads over several days (it came on a different day each
