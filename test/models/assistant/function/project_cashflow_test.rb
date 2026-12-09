@@ -316,4 +316,33 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
       assert_includes result[:lowest_balance], (next_month + 20.days).strftime("%-d %b %Y")
     end
   end
+
+  # 9 Dec retest of 0.7.7-hl-1: the low-point date had a balance that did not
+  # match the month-end in the same answer. The low comes from the real days
+  # of a base month; the month-end is the mean. The sentence gives both.
+  test "a low point inside a month comes with that month's end balance" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        add((@this_month << n) + 4.days, 3000)    # bills on the 5th
+        add((@this_month << n) + 19.days, -3000)  # pay on the 20th
+      end
+      add(@this_month + 24.days, 1)
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+
+      assert_includes result[:lowest_balance], "#{next_month.strftime('%b %Y')} ends at #{result[:months].last[:end_balance]}"
+    end
+  end
+
+  test "a low point at a month-end gives no second end balance" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each { |n| add((@this_month << n) + 9.days, 500) } # only money out
+      add(@this_month + 24.days, 1)
+
+      result = @fn.call("account" => @account.name, "through_month" => (@this_month >> 1).strftime("%Y-%m"))
+
+      assert_not_includes result[:lowest_balance], "ends at"
+    end
+  end
 end

@@ -113,7 +113,7 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
       month_in = month_in.round(2)
       month_out = month_out.round(2)
       month_low = month_low_point(by_month, month, from, opening, balance)
-      lowest = month_low if month_low.first < lowest.first
+      lowest = month_low + [ balance ] if month_low.first < lowest.first
       rows << {
         month: month == first_month ? "#{month.strftime('%b %Y')} (rest of month, from #{start.strftime('%-d %b')})" : month.strftime("%b %Y"),
         expected_in: money(month_in, currency),
@@ -222,11 +222,16 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
 
     # The answer gave the low point but not whether it stays above $0. Above $0
     # the margin is the low itself, so the amount is not repeated.
+    # 9 Dec retest: the low point's balance did not match the month-end in
+    # the same answer. The low comes from the real days of a base month, the
+    # month-end from the mean, so a low inside a month names its month-end too.
     def lowest_text(lowest, currency)
-      value, day = lowest
+      value, day, month_end = lowest
       where = day ? "on about #{day.strftime('%-d %b %Y')} (lowest point between paydays)" : "(the start balance)"
       side = value.negative? ? "it goes about #{money(value.abs, currency)} below $0" : "it stays above $0"
-      "#{money(value, currency)} #{where}; #{side}"
+      text = "#{money(value, currency)} #{where}; #{side}"
+      text += "; #{day.strftime('%b %Y')} ends at #{money(month_end, currency)}" if day && month_end && value != month_end
+      text
     end
 
     # The answer gave the same cover before and after a payment: the result had
