@@ -236,8 +236,7 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
 
     result = @fn.call
 
-    assert_not_includes result[:suggested_by_sure].map { |rt| rt[:name] }, "Synthetic interest charged"
-    assert_not result.key?(:suggested_not_counted_in_reports), "no names: the model listed them as payments"
+    assert_not result.key?(:suggested_not_counted_in_reports)
     assert_equal 1, result[:left_out_detected_rows][:count]
     assert_includes result[:left_out_detected_rows][:reason], "not bills"
     assert_equal "$0.00", result[:monthly_bills_total][:suggested_by_sure]
@@ -245,25 +244,28 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
   end
 
   # Real-data retests of -17, -18 and 0.7.7-hl-1: the bills list left out the
-  # loan interest that Sure suggests, while the Recurring page shows it.
-  test "a suggested row whose payments reports leave out is named in one sentence, outside every total" do
+  # loan interest that Sure suggests, while the Recurring page shows it. A
+  # sentence of its own reached 1 of 3 synthetic answers; a row in the
+  # suggested list, marked outside the total, 2 of 3, with every total right.
+  test "a suggested row whose payments reports leave out is in the suggested list, marked outside the total" do
     account = accounts(:depository)
     3.times do |i|
       account.entries.create!(name: "Synthetic interest charged", date: Date.current - 5.days - (i * 30).days, amount: 400,
                               currency: "USD", excluded: true, entryable: Transaction.new(kind: "standard"))
     end
-    next_date = 25.days.from_now.to_date
     @family.recurring_transactions.create!(
       name: "Synthetic interest charged", account: account, amount: 400, currency: "USD", expected_day_of_month: 1,
-      last_occurrence_date: 5.days.ago.to_date, next_expected_date: next_date,
+      last_occurrence_date: 5.days.ago.to_date, next_expected_date: 25.days.from_now.to_date,
       status: "suggested", occurrence_count: 3
     )
 
     result = @fn.call
-    sentence = result[:left_out_detected_rows][:in_words]
+    row = result[:suggested_by_sure].find { |rt| rt[:name] == "Synthetic interest charged" }
 
-    assert_equal "Sure also suggests Synthetic interest charged ($400.00, monthly, next #{next_date.iso8601}; suggested by Sure, not confirmed). " \
-                 "Its payments are left out of the reports, so it is not a bill in any total.", sentence
+    assert row, "the loan interest Sure suggests is listed"
+    assert_equal "no: suggested by Sure, not confirmed", row[:set_up_in_sure]
+    assert_match(/\Ano: its payments are left out of the reports/, row[:in_bills_total])
+    assert_equal "$0.00", result[:monthly_bills_total][:suggested_by_sure]
     assert_equal "$15.99", result[:monthly_bills_total][:total]
   end
 
