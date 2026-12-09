@@ -31,8 +31,9 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
           set up in Sure. Never call them confirmed. Each has last_date and an
           estimated next_expected_date; for "when is it next due", quote
           next_expected_date and say it is estimated.
-        - left_out_detected_rows: how many detected rows are left out because
-          the reports do not count their payments. Do not list them.
+        - left_out_detected_rows: detected rows left out because the reports
+          do not count their payments (for example loan interest). Quote its
+          in_words sentence as it is, after the bills; never add them to a total.
         - everyday_spending_from_history: weekly or fortnightly payees with
           varying amounts (groceries, dining, fuel). These are not bills.
         - monthly_bills_total: the one monthly bills total, with its parts
@@ -98,12 +99,17 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         .includes(:merchant, :account, :destination_account)
       # A detected row whose payments the reports leave out (excluded loan interest, for
       # example) is not a bill: the reports count that money another way.
-      not_counted_ids = all_suggested.select { |rt| payments_not_counted_in_reports?(rt) }.map(&:id)
-      # A count only: with names, the model listed them as payments.
+      not_counted = all_suggested.select { |rt| payments_not_counted_in_reports?(rt) }
+      not_counted_ids = not_counted.map(&:id)
+      # A count only, and the model listed them as payments; a list of names
+      # did the same. The real-data retests then missed the loan interest the
+      # Recurring page shows, so each row is one sentence to quote, outside
+      # every total.
       result[:left_out_detected_rows] = {
         count: not_counted_ids.size,
-        reason: "detected rows whose payments the reports leave out (for example excluded loan interest); not bills, not in any total"
-      }
+        reason: "detected rows whose payments the reports leave out (for example excluded loan interest); not bills, not in any total",
+        in_words: (not_counted.map { |rt| left_out_sentence(rt) }.join(" ") if not_counted.any?)
+      }.compact
       all_suggested = all_suggested.where.not(id: not_counted_ids)
       # Outflows are bills; a negative amount is expected income (a salary).
       suggested = all_suggested.where("recurring_transactions.amount > 0")
@@ -158,6 +164,12 @@ class Assistant::Function::GetRecurringTransactions < Assistant::Function
         account: account_ref(recurring.account),
         destination_account: account_ref(recurring.destination_account)
       }.compact
+    end
+
+    def left_out_sentence(recurring)
+      next_date, = next_payment_date(recurring.next_expected_date)
+      parts = [ recurring.amount_money.format, "monthly", ("next #{next_date.iso8601}" if next_date) ].compact
+      "Sure also suggests #{recurring.name || recurring.merchant&.name} (#{parts.join(', ')}; suggested by Sure, not confirmed). "         "Its payments are left out of the reports, so it is not a bill in any total."
     end
 
     # The model quoted Sure's next_expected_date as the next payment after the

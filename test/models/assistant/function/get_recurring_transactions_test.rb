@@ -244,6 +244,29 @@ class Assistant::Function::GetRecurringTransactionsTest < ActiveSupport::TestCas
     assert_equal "$15.99", result[:monthly_bills_total][:total]
   end
 
+  # Real-data retests of -17, -18 and 0.7.7-hl-1: the bills list left out the
+  # loan interest that Sure suggests, while the Recurring page shows it.
+  test "a suggested row whose payments reports leave out is named in one sentence, outside every total" do
+    account = accounts(:depository)
+    3.times do |i|
+      account.entries.create!(name: "Synthetic interest charged", date: Date.current - 5.days - (i * 30).days, amount: 400,
+                              currency: "USD", excluded: true, entryable: Transaction.new(kind: "standard"))
+    end
+    next_date = 25.days.from_now.to_date
+    @family.recurring_transactions.create!(
+      name: "Synthetic interest charged", account: account, amount: 400, currency: "USD", expected_day_of_month: 1,
+      last_occurrence_date: 5.days.ago.to_date, next_expected_date: next_date,
+      status: "suggested", occurrence_count: 3
+    )
+
+    result = @fn.call
+    sentence = result[:left_out_detected_rows][:in_words]
+
+    assert_equal "Sure also suggests Synthetic interest charged ($400.00, monthly, next #{next_date.iso8601}; suggested by Sure, not confirmed). " \
+                 "Its payments are left out of the reports, so it is not a bill in any total.", sentence
+    assert_equal "$15.99", result[:monthly_bills_total][:total]
+  end
+
   test "a suggested row with no matching payments stays a bill" do
     @family.recurring_transactions.create!(
       name: "Synthetic water bill", account: accounts(:depository), amount: 37, currency: "USD", expected_day_of_month: 9,
