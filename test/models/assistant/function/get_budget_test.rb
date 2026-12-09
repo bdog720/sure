@@ -333,8 +333,14 @@ class Assistant::Function::GetBudgetTest < ActiveSupport::TestCase
 
     month = @function.call({})[:months].first
 
-    assert_equal "Less than half of the budget used in #{month[:label]}: Food & Drink (20.0%); " \
-                 "nothing spent yet on #{categories(:one).name} (it may not be due yet).", month[:under_half_in_words]
+    sentence = month[:under_half_in_words]
+
+    # Synthetic R2 on hl-2: with the nothing-spent lines in a separate clause,
+    # 4 of 8 answers still dropped them; inside the one list, 6 of 8 kept them all.
+    assert sentence.start_with?("2 lines used less than half of the budget in #{month[:label]}: "), sentence
+    assert_includes sentence, "Food & Drink (20.0%)"
+    assert_includes sentence, "#{categories(:one).name} (0.0%, nothing spent yet)"
+    assert sentence.end_with?(". A line with nothing spent yet counts here; it may not be due yet."), sentence
   end
 
   test "in a past month, under_half_in_words gives each line with its percent and no not-due note" do

@@ -213,15 +213,16 @@ class Assistant::Function::GetBudget < Assistant::Function
 
     # 9 Dec retest of 0.7.7-hl-1: given the under_half list, the answers to
     # "which lines used less than half" dropped the lines with nothing spent
-    # yet, or put them in a side note. One sentence per month to quote.
+    # yet, or put them in a side note. One sentence per month to quote. With
+    # those lines in a clause of their own, 4 of 8 synthetic answers still
+    # dropped them; inside the one list, with a count, 6 of 8 kept them all.
     def under_half_sentence(label, lines, not_spent_names)
       return "No budget line used less than half of its budget in #{label}." if lines.empty?
 
-      spent, not_spent = lines.partition { |c| not_spent_names.exclude?(c[:name]) }
-      parts = []
-      parts << and_list(spent.map { |c| "#{c[:name]} (#{c[:percent_spent]})" }) if spent.any?
-      parts << "nothing spent yet on #{and_list(not_spent.map { |c| c[:name] })} (it may not be due yet)" if not_spent.any?
-      "Less than half of the budget used in #{label}: #{parts.join('; ')}."
+      items = lines.map { |c| not_spent_names.include?(c[:name]) ? "#{c[:name]} (0.0%, nothing spent yet)" : "#{c[:name]} (#{c[:percent_spent]})" }
+      text = "#{items.size} #{'line'.pluralize(items.size)} used less than half of the budget in #{label}: #{and_list(items)}."
+      text += " A line with nothing spent yet counts here; it may not be due yet." if lines.any? { |c| not_spent_names.include?(c[:name]) }
+      text
     end
 
     def and_list(items)
