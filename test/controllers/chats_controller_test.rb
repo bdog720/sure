@@ -36,6 +36,15 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Opened as its own page (the phone layout), the new-chat form had no chat
+  # controller around it: Enter added a new line and only the arrow sent.
+  test "the new chat form is inside the chat controller, so Enter sends" do
+    get new_chat_url
+
+    assert_response :success
+    assert_select "[data-controller~='chat'] textarea[name='chat[content]'][data-action*='keydown->chat#handleInputKeyDown']"
+  end
+
   test "new chat prefills the Dig in with AI message for one of the family's insights" do
     insight = insights(:spending_anomaly_dining)
 
