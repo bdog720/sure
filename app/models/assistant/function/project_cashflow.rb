@@ -34,7 +34,7 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         data_as_of (the last imported transaction and the start date),
         start_balance, base (the months it repeats, day by day), one row per
         month with its real year (expected_in, expected_out, planned_out, net,
-        end_balance, lowest_in_month), lowest_balance (the low point between
+        end_balance, lowest_in_month with its day), lowest_balance (the low point between
         paydays, with its day, and whether it stays above $0), and
         months_covered (a sentence: the cash cover at the end, in months of
         the base spending, with and without the planned payments).
@@ -122,7 +122,7 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         planned: plan.map { |p| "#{p[:note].presence || 'payment'}: #{money(p[:amount], currency)}" },
         net: money(month_in - month_out - plan_out, currency),
         end_balance: money(balance, currency),
-        lowest_in_month: money(month_low.first, currency)
+        lowest_in_month: "#{money(month_low.first, currency)} on about #{month_low.last.strftime('%-d %b %Y')}"
       }
       month = month >> 1
     end
@@ -232,15 +232,17 @@ class Assistant::Function::ProjectCashflow < Assistant::Function
         last_in = (from.day..start.end_of_month.day).select { |d| days.key?(d) && days[d][0].positive? }.max
         next unless last_in
 
+        # 10 Dec retest (hl-2): payments taken before a larger inflow of the
+        # same day made a dip the balance never had. A day counts as its net:
+        # the balance at the end of the day.
         running = 0.to_d
         (from.day..last_in).each do |d|
           day_in, day_out = days.key?(d) ? days[d] : [ 0, 0 ]
-          running -= day_out
+          running += day_in - day_out
           if running < dip
             dip = running
             dip_day = d
           end
-          running += day_in
         end
       end
       candidates = [ [ opening, from ], [ closing, month.end_of_month ] ]

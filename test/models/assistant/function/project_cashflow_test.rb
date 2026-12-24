@@ -152,7 +152,7 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
       low = Money.new(@account.balance - 3000, "USD").format
 
       assert_equal Money.new(@account.balance, "USD").format, result[:months].last[:end_balance]
-      assert_equal low, result[:months].last[:lowest_in_month]
+      assert_equal "#{low} on about #{(next_month + 4.days).strftime('%-d %b %Y')}", result[:months].last[:lowest_in_month]
       assert_includes result[:lowest_balance], low
       assert_includes result[:lowest_balance], (next_month + 4.days).strftime("%-d %b %Y")
     end
@@ -309,11 +309,14 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
 
       result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
       rest_out = 100 * [ (@this_month.end_of_month.day.clamp(..28) - 25), 0 ].max
-      low = Money.new(@account.balance - rest_out - 2100, "USD").format
+      low = Money.new(@account.balance - rest_out - 2000, "USD").format # end of the 20th, the day before pay
 
-      assert_equal low, result[:months].last[:lowest_in_month]
+      # 10 Dec retest (hl-2): the first month's low came with no date. Each
+      # month's low names its day.
+      assert_equal "#{low} on about #{(next_month + 19.days).strftime('%-d %b %Y')}", result[:months].last[:lowest_in_month]
+      result[:months].each { |row| assert_match(/ on about \d{1,2} \w{3} \d{4}\z/, row[:lowest_in_month]) }
       assert_includes result[:lowest_balance], low
-      assert_includes result[:lowest_balance], (next_month + 20.days).strftime("%-d %b %Y")
+      assert_includes result[:lowest_balance], (next_month + 19.days).strftime("%-d %b %Y")
     end
   end
 
@@ -353,7 +356,7 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
 
       result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
 
-      assert_includes result[:lowest_balance], "on about 15 "
+      assert_includes result[:lowest_balance], "on about 14 " # end of the day before pay
       assert_not_includes result[:lowest_balance], "on about 28 "
     end
   end
@@ -380,13 +383,37 @@ class Assistant::Function::ProjectCashflowTest < ActiveSupport::TestCase
       result = @fn.call("through_month" => next_month.strftime("%Y-%m"))
 
       assert_includes result[:accounts], other.name
-      assert_includes result[:lowest_balance], "on about 15 "
+      assert_includes result[:lowest_balance], "on about 14 " # end of the day before pay
       assert_not_includes result[:lowest_balance], "on about 28 "
     end
   end
 
   # One base month with a large late payment and a small refund after it: the
   # low took the full payment, the month-end a third of it.
+  # 10 Dec real-data retest (hl-2): the worst dip sat near the end of the last
+  # base month, where large payments and a larger inflow from an account
+  # outside the projection fall on the same day. The payments were taken
+  # before the inflow, so the day looked like a dip that the balance never had.
+  test "payments and a larger inflow on the same day are no low point" do
+    travel_to(@this_month + 25.days) do
+      [ 3, 2, 1 ].each do |n|
+        start = @this_month << n
+        (0..27).each { |d| add(start + d.days, 100) }
+        add(start + 14.days, -3000)                  # pay on the 15th
+      end
+      big_day = (@this_month << 1) + 27.days
+      add(big_day, 5000)                             # large payments on the 28th
+      add(big_day, -6000)                            # a larger inflow, same day, no pair in the projection
+      add(@this_month + 24.days, 1)
+      next_month = @this_month >> 1
+
+      result = @fn.call("account" => @account.name, "through_month" => next_month.strftime("%Y-%m"))
+
+      assert_includes result[:lowest_balance], "on about 14 " # end of the day before pay
+      assert_not_includes result[:lowest_balance], "on about 28 "
+    end
+  end
+
   test "one base month's late payment does not make a low far below the month-end" do
     travel_to(@this_month + 25.days) do
       [ 3, 2, 1 ].each do |n|
